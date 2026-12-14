@@ -4,7 +4,7 @@
 
 The [latest GitHub release](https://github.com/agammann/lazer/releases/latest) provides the MIT source for the practice app and developer starter. The public website uses a separate Sites deployment.
 
-Version 1.0.4 updates Next.js, Vite and the Lightning invoice parser. The release workflow requires a passing dependency audit with zero findings.
+Version 1.0.5 marks orders as simulated beside the practice order button. The release workflow requires a passing dependency audit with zero findings.
 
 ## Install a source release
 

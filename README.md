@@ -4,7 +4,7 @@ A Bitcoin derivatives practice app and developer starter. Explore limit orders, 
 
 [Open Lazer](https://lazer.alx21.chatgpt.site/) · [Build specification](docs/DERIVATIVES.md) · [Verification workflow](https://github.com/agammann/lazer/actions/workflows/verify.yml)
 
-Lazer 1.0.4 updates Next.js, Vite and the Lightning invoice parser. Download the [latest published source release](https://github.com/agammann/lazer/releases/latest).
+Lazer 1.0.5 marks orders as simulated beside the practice order button. Download the [latest published source release](https://github.com/agammann/lazer/releases/latest).
 
 **Lazer includes a solo practice terminal, server-saved shared test rooms, and reproducible local protocol harnesses.** Shared rooms let two signed-in people trade as Alice and Bob. All derivatives balances are practice sats and cannot be withdrawn.
 

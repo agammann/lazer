@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.5
+
+- Show a notice beside the order button explaining that orders are simulated in the current tab.
+
 ## 1.0.4
 
 Publication requires a passing dependency audit with zero findings.
