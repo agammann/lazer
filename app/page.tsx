@@ -84,7 +84,9 @@ export default function Home() {
             <label>Limit price (USD)<input type="number" min="1000" max="1000000" step="1" required value={price} onChange={e => setPrice(e.target.value)} /></label>
             <label>Contracts (USD)<input type="number" min="1" max="10000" step="1" required value={quantity} onChange={e => setQuantity(e.target.value)} /></label>
             <label className="lz-leverage">Leverage <strong>{leverage}×</strong><input aria-label="Leverage" type="range" min="1" max="5" step="1" value={leverage} onChange={e => setLeverage(Number(e.target.value))} /><span>1×</span><span>5×</span></label>
-            <div className="lz-margin"><span>Margin at limit</span><strong>{required === null ? '—' : number(required)} sats</strong></div><button disabled={!ready || required === null || required > balance.available} className={`lz-submit ${side}`}>Place practice {side}</button>
+            <div className="lz-margin"><span>Margin at limit</span><strong>{required === null ? '—' : number(required)} sats</strong></div>
+            <strong className="lz-status">Practice Only · Simulated orders in this tab</strong>
+            <button disabled={!ready || required === null || required > balance.available} className={`lz-submit ${side}`}>Place practice {side}</button>
           </form><p className="lz-caption">No match, no position. Execution uses the resting order’s price; required sats may change.</p>
         </section>
       </section>
