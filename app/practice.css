@@ -27,3 +27,8 @@
   font-weight: 600;
 }
 .lz-sample button:hover { background: #173040; }
+
+.lz-journal li:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: -2px;
+}
