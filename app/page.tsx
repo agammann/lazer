@@ -17,13 +17,14 @@ function replay(value: unknown): { commands: Command[]; state: Practice } {
 }
 export default function Home() {
   const [state, setState] = useState(freshPractice), [commands, setCommands] = useState<Command[]>([]), [ready, setReady] = useState(false);
+  const [showSample, setShowSample] = useState(false);
   const [trader, setTrader] = useState<Trader>('Alice'), [side, setSide] = useState<Direction>('long');
   const [price, setPrice] = useState('60000'), [quantity, setQuantity] = useState('100'), [leverage, setLeverage] = useState(2);
   const [tab, setTab] = useState<Tab>('Positions'), [panel, setPanel] = useState<Panel>('Trade'), [error, setError] = useState(''), [message, setMessage] = useState('');
   const input = useRef<HTMLInputElement>(null), latest = useRef({ state, commands }); useEffect(() => { latest.current = { state, commands }; }, [state, commands]);
   useEffect(() => {
     const timer = setTimeout(() => {
-    try { const saved = sessionStorage.getItem(KEY); if (saved) { const restored = replay(JSON.parse(saved)); setState(restored.state); setCommands(restored.commands); setMessage(`Restored ${restored.commands.length} practice commands.`); } }
+    try { const saved = sessionStorage.getItem(KEY); if (saved === null) setShowSample(true); else { const restored = replay(JSON.parse(saved)); setState(restored.state); setCommands(restored.commands); setMessage(`Restored ${restored.commands.length} practice commands.`); } }
     catch { setError('The saved practice journal could not be restored. This session starts fresh; real Testnet balances are unaffected.'); }
     setReady(true);
     }, 0);
@@ -32,6 +33,7 @@ export default function Home() {
   function persist(next: Practice, history: Command[]) {
     try { sessionStorage.setItem(KEY, JSON.stringify({ version: 1, commands: history })); }
     catch { throw Error('Browser storage is unavailable. Your balances are unchanged. Allow session storage or free space, then retry.'); }
+    setShowSample(false);
     latest.current = { state: next, commands: history }; setState(next); setCommands(history);
   }
   function act(command: Command) {
@@ -40,6 +42,35 @@ export default function Home() {
       if (latest.current.commands.length >= 1_000) throw Error('Export this journal and start a new practice session.');
       const next = applyPractice(latest.current.state, command); persist(next, [...latest.current.commands, command]);
       setError(''); setMessage(next.events.at(-1)?.message || 'Practice order processed.');
+    } catch (e) { setError((e as Error).message); }
+  }
+  function openJournal() {
+    setPanel('Trade');
+    setTab('Journal');
+    requestAnimationFrame(() => {
+      document.getElementById('journal-tab')?.focus({ preventScroll: true });
+      document.getElementById('practice-ledger')?.scrollIntoView({ block: 'start' });
+    });
+  }
+  function runSample() {
+    if (!ready || !showSample || latest.current.commands.length) return;
+    try {
+      if (sessionStorage.getItem(KEY) !== null) {
+        setShowSample(false);
+        setError('A practice journal already exists. Reload to restore it.');
+        return;
+      }
+      const limit = { price: 60_000, quantity: 100, leverage: 2 };
+      const orders: Command[] = [
+        { action: 'place', trader: 'Alice', side: 'long', ...limit },
+        { action: 'place', trader: 'Bob', side: 'short', ...limit },
+      ];
+      // Save once so a failed match or storage write cannot leave a partial sample.
+      const matched = orders.reduce(applyPractice, latest.current.state);
+      persist(matched, orders);
+      setError('');
+      setMessage(matched.events.at(-1)!.message);
+      openJournal();
     } catch (e) { setError((e as Error).message); }
   }
   function exportJournal() {
@@ -63,13 +94,21 @@ export default function Home() {
   const book = [...state.orders].sort((a, b) => b.price - a.price || a.id - b.id);
   return <main className="lz">
     <header className="lz-header"><a href="/" className="lz-brand"><Zap size={30} fill="currentColor" />LAZER</a>
-      <nav aria-label="Main navigation">{(['Trade', 'Funding'] as const).map(p => <button key={p} onClick={() => setPanel(p)} className={panel === p ? 'selected' : ''}>{p}</button>)}<button onClick={() => { setPanel('Trade'); setTab('Journal'); requestAnimationFrame(() => document.getElementById('practice-ledger')?.scrollIntoView({ block: 'start' })); }}>Journal</button><button className={panel === 'Guide' ? 'selected' : ''} onClick={() => setPanel('Guide')}>Guide</button></nav>
+      <nav aria-label="Main navigation">{(['Trade', 'Funding'] as const).map(p => <button key={p} onClick={() => setPanel(p)} className={panel === p ? 'selected' : ''}>{p}</button>)}<button onClick={openJournal}>Journal</button><button className={panel === 'Guide' ? 'selected' : ''} onClick={() => setPanel('Guide')}>Guide</button></nav>
       <a className="lz-mode" href="/market">Shared test rooms →</a><label className="lz-trader"><span>Trader</span><select aria-label="Active trader" value={trader} onChange={e => setTrader(e.target.value as Trader)}><option>Alice</option><option>Bob</option></select></label>
     </header>
     <div className="lz-disclosure"><FlaskConical size={20} /><p><strong>Practice sats only.</strong> No real deposits. Alice and Bob trade inside this browser tab. No external liquidity.</p></div>
     {error && <div role="alert" className="lz-error">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
     <div className="lz-market"><h1><span>₿</span> BTC/USD <small>Inverse</small></h1><div><span>Scenario price</span><strong>${number(state.price)}.00</strong></div><div><span>Margin</span><strong>Isolated · 1–5×</strong></div><div><span>Settlement</span><strong>Practice SATS</strong></div><p>Lazer’s independent<br />derivatives test environment.</p></div>
     {panel === 'Trade' ? <>
+      {showSample && <section className="lz-panel lz-sample" aria-labelledby="sample-heading">
+        <div>
+          <h2 id="sample-heading">Try a two-trader fill</h2>
+          <p><strong className="long">Alice</strong> places a long for 100 contracts at $60,000.
+            {' '}<strong className="short">Bob</strong> matches it with a short. Both use 2× leverage.</p>
+        </div>
+        <button type="button" onClick={runSample}>Run sample &amp; open Journal</button>
+      </section>}
       <section className="lz-grid">
         <section className="lz-panel lz-scenario"><div className="lz-title"><h2>BTC/USD <span>· Scenario</span></h2><span>{state.prices.length - 1} price steps</span></div><p className="lz-caption">Your scenario history. Not live market data.</p><PracticeChart prices={state.prices} />
           <div className="lz-scenario-controls"><h3>Scenario controls</h3><p>Move the price to test P&amp;L and liquidation.</p><div><button disabled={!ready} onClick={() => act({ action: 'mark', price: Math.max(1000, Math.round(state.price * .95)) })}><ArrowDown size={17} /><span>Price −5%<small>${number(Math.max(1000, Math.round(state.price * .95)))}</small></span></button><button disabled={!ready} onClick={() => act({ action: 'mark', price: 60_000 })}><RotateCcw size={16} /><span>Reset price<small>$60,000</small></span></button><button disabled={!ready} onClick={() => act({ action: 'mark', price: Math.min(1_000_000, Math.round(state.price * 1.05)) })}><ArrowUp size={17} /><span>Price +5%<small>${number(Math.min(1_000_000, Math.round(state.price * 1.05)))}</small></span></button></div></div>
@@ -90,7 +129,7 @@ export default function Home() {
           </form><p className="lz-caption">No match, no position. Execution uses the resting order’s price; required sats may change.</p>
         </section>
       </section>
-      <section id="practice-ledger" className="lz-panel lz-ledger"><div className="lz-tabs" role="group" aria-label="Account views">{(['Positions', 'Orders', 'Journal'] as const).map(t => <button aria-pressed={t === tab} className={t === tab ? 'selected' : ''} key={t} onClick={() => setTab(t)}>{t}{t === 'Positions' && open.length > 0 ? ` (${open.length})` : ''}</button>)}</div>
+      <section id="practice-ledger" className="lz-panel lz-ledger"><div className="lz-tabs" role="group" aria-label="Account views">{(['Positions', 'Orders', 'Journal'] as const).map(t => <button id={t === 'Journal' ? 'journal-tab' : undefined} aria-pressed={t === tab} className={t === tab ? 'selected' : ''} key={t} onClick={() => setTab(t)}>{t}{t === 'Positions' && open.length > 0 ? ` (${open.length})` : ''}</button>)}</div>
         {tab === 'Positions' ? open.length ? <div className="lz-table-wrap"><table><thead><tr><th>Position</th><th>Side</th><th>Contracts</th><th>Entry USD</th><th>Margin sats</th><th>Liquidation USD*</th><th>P&amp;L sats</th><th>Action</th></tr></thead><tbody>{open.map(p => { const isLong = p.long === trader, pnl = pnlAt(p, state.price) * (isLong ? 1 : -1), liq = liquidationPrice(p, isLong ? 'long' : 'short'); return <tr key={p.id}><td>#{p.id} BTC/USD</td><td className={isLong ? 'long' : 'short'}>{isLong ? 'Long' : 'Short'}</td><td>{p.quantity}</td><td>{number(p.entry)}</td><td>{number(isLong ? p.longMargin : p.shortMargin)}</td><td>{liq ? number(Math.round(liq)) : 'None'}</td><td className={pnl >= 0 ? 'long' : 'short'}>{signed(pnl)}</td><td><button onClick={() => act({ action: 'close', trader, positionId: p.id })}>Settle both sides</button></td></tr>; })}</tbody></table><p className="lz-caption">*Estimate before rounding. Either side reaching maintenance closes the pair. Scenario losses are capped at posted margin; this is not a live liquidation or exit order.</p></div> : <div className="lz-empty"><FileText size={28} /><h3>No open positions</h3><p>Place an order, then switch to Bob to take the other side.</p></div>
           : tab === 'Orders' ? state.orders.length ? <div className="lz-table-wrap"><table><thead><tr><th>Order</th><th>Trader</th><th>Side</th><th>Limit USD</th><th>Remaining</th><th>Action</th></tr></thead><tbody>{state.orders.map(o => <tr key={o.id}><td>#{o.id}</td><td>{o.trader}</td><td className={o.side}>{o.side}</td><td>{number(o.price)}</td><td>{o.remaining}</td><td><button disabled={o.trader !== trader} onClick={() => act({ action: 'cancel', trader, orderId: o.id })}>Cancel</button></td></tr>)}</tbody></table></div> : <div className="lz-empty"><p>No open orders. Submitted orders will appear here.</p></div>
           : <div className="lz-journal"><div className="lz-journal-tools"><button onClick={exportJournal}><Download size={15} />Export journal</button><button onClick={() => input.current?.click()}>Import &amp; replay</button><button onClick={reset}>Export &amp; restart</button><input ref={input} hidden type="file" accept="application/json,.json" onChange={e => void importJournal(e.target.files?.[0])} /></div>{state.events.length ? <ol>{state.events.slice().reverse().map(e => <li key={e.seq}><span>#{e.seq}</span>{e.message}</li>)}</ol> : <p className="lz-caption">Your orders, matches, and settlements will appear here. Exported journals can be replayed to recalculate the same balances.</p>}</div>}

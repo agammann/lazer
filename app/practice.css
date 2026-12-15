@@ -6,3 +6,24 @@
 .lz-footer>div{display:block}
 
 .lz-rails{grid-template-columns:minmax(0,1fr);max-width:700px}
+
+.lz-sample {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 14px 16px;
+  border-left: 3px solid var(--cyan);
+}
+.lz-sample p { color: var(--muted); font-size: 13px; }
+.lz-sample button {
+  border: 1px solid var(--cyan);
+  border-radius: 4px;
+  padding: 10px 14px;
+  background: #0c1521;
+  color: var(--cyan);
+  font-weight: 600;
+}
+.lz-sample button:hover { background: #173040; }

@@ -59,6 +59,20 @@ try {
   await start();
   browser=await chromium.launch({headless:true,args:['--enable-features=WebMCP'],...(process.env.LAZER_BROWSER_CHANNEL?{channel:process.env.LAZER_BROWSER_CHANNEL}:{})});
   report.browser=browser.version();
+  const sample=await pageFor();
+  await sample.goto(origin,{waitUntil:'networkidle'});
+  const runSample=sample.getByRole('button',{name:'Run sample & open Journal'});
+  await runSample.click();
+  await sample.locator('.lz-tabs button[aria-pressed=true]').filter({hasText:'Journal'}).waitFor();
+  assert.match(await sample.locator('.lz-journal li').first().innerText(),/Alice long \/ Bob short: 100 contracts at \$60000/);
+  assert.match(await sample.locator('.lz-footer').innerText(),/83,334 sats/);
+  const filled=await journal(sample);
+  assert.deepEqual(filled.commands.map(c=>[c.trader,c.side]),[['Alice','long'],['Bob','short']]);
+  await sample.reload({waitUntil:'networkidle'});
+  assert.equal(await runSample.count(),0);
+  assert.deepEqual(await journal(sample),filled);
+  await sample.context().close();
+  check('Sample matches Alice and Bob, opens Journal and preserves the fill on reload');
   const page=await pageFor();await page.goto(origin,{waitUntil:'networkidle'});
   await page.getByRole('button',{name:'Place practice long',exact:true}).click();
   await page.getByRole('combobox',{name:'Active trader',exact:true}).selectOption('Bob');
@@ -91,6 +105,7 @@ try {
   check('Solo layouts fit desktop and 390/320-pixel viewports');
   const corrupt=await pageFor();await corrupt.addInitScript(k=>sessionStorage.setItem(k,'{bad journal'),key);await corrupt.goto(origin,{waitUntil:'networkidle'});
   assert.match(await corrupt.getByRole('alert').innerText(),/could not be restored/);assert.match(await corrupt.locator('.lz-footer').innerText(),/1,000,000 sats/);
+  assert.equal(await corrupt.locator('.lz-sample').count(),0);
   await openJournal(corrupt);await download(corrupt,'Export & restart','corrupt-restart.json');assert.equal((await journal(corrupt)).commands.length,0);
   check('Corrupt stored journal offers an explicit fresh-session recovery');
   const blocked=await pageFor();await blocked.goto(origin,{waitUntil:'networkidle'});

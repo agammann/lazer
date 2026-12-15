@@ -16,6 +16,10 @@ Production sign-in, synchronization between two sessions of one account, sign-ou
 
 ## Try the solo derivatives lab
 
+In a fresh tab, choose **Run sample & open Journal** to match the first two orders below and see both events. The sample leaves the position open for step 3. It’s available only before this tab has a saved journal.
+
+To place the orders yourself, start at step 1.
+
 1. As Alice, place a **Long** at $60,000 with 100 contracts and 2× leverage.
 2. Switch to Bob and place a **Short** with the same values. Each trader reserves 83,334 practice sats.
 3. Press **Price +5%**. At $63,000, Alice gains 7,936 sats and Bob loses 7,936 sats.
