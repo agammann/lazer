@@ -67,7 +67,7 @@
     "@types/react-dom": "19.3.0",
     "@typescript/native": "npm:typescript@7.0.2",
     "@vitejs/plugin-react": "6.1.2",
-    "@vitejs/plugin-rsc": "0.5.39",
+    "@vitejs/plugin-rsc": "0.5.41",
     "bech32": "2.0.0",
     "braces": "file:vendor/bounded-braces",
     "drizzle-kit": "0.31.11",
