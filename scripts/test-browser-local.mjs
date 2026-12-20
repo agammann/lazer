@@ -42,6 +42,8 @@ async function stop() {
 async function pageFor() {
   const context=await browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true});
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
+  // Keep legacy market data offline for both the native tool and wallet checks.
+  await context.route('**/api/market',route=>route.fulfill({json:{candles:[],fees:null,height:null,prices:null,errors:[]}}));
   const page=await context.newPage();
   page.on('pageerror',e=>report.pageErrors.push(e.message));
   page.on('console',m=>{if(m.type()==='error')report.consoleErrors.push(m.text());});
@@ -80,16 +82,25 @@ try {
   check('Sample matches Alice and Bob, focuses the Journal entry and preserves the fill on reload');
   const page=await pageFor();await page.goto(origin,{waitUntil:'networkidle'});
   await page.getByRole('button',{name:'Place practice long',exact:true}).click();
-  await page.getByRole('combobox',{name:'Active trader',exact:true}).selectOption('Bob');
+  const trader=page.getByRole('combobox',{name:'Active trader',exact:true});
+  await trader.selectOption('Bob');
   await page.getByRole('button',{name:'Short',exact:true}).click();
   await page.getByRole('button',{name:'Place practice short',exact:true}).click();
   await page.getByRole('button',{name:/Price \+5%/}).click();
+  const marked=await journal(page);
+  assert.match(await page.locator('.lz-table-wrap').innerText(),/-7,936/);
+  await page.reload({waitUntil:'networkidle'});
+  assert.equal(await trader.inputValue(),'Bob');
+  assert.match(await page.locator('.lz-table-wrap').innerText(),/-7,936/);
+  assert.deepEqual(await journal(page),marked);
+  check('Reload preserves Bob’s active practice view and negative P&L');
   await page.getByRole('button',{name:'Settle both sides',exact:true}).click();
   assert.match(await page.locator('.lz-footer').innerText(),/992,064 sats/);
-  await page.getByRole('combobox',{name:'Active trader',exact:true}).selectOption('Alice');
+  await trader.selectOption('Alice');
   assert.match(await page.locator('.lz-footer').innerText(),/1,007,936 sats/);
   assert.equal((await journal(page)).commands.length,4);check('Ordinary solo browser matches and settles exact conserved practice balances');
   await page.reload({waitUntil:'networkidle'});assert.match(await page.getByRole('status').innerText(),/Restored 4 practice commands/);
+  assert.equal(await trader.inputValue(),'Alice');
   await openJournal(page);const saved=await download(page,'Export journal','journal.json');
   const other=await pageFor();await other.goto(origin,{waitUntil:'networkidle'});await openJournal(other);
   await other.locator('input[type=file]').setInputFiles({name:'journal.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...saved,result:{balances:{Alice:999999999}}}))});
@@ -146,7 +157,6 @@ try {
     if(route.request().method()==='POST') {assert.equal(route.request().postDataJSON().action,'quote');quoteStarted();await new Promise(resolve=>{releaseQuote=resolve;});await route.fulfill({json:{fee:100}});}
     else await route.fulfill({json:{...expected,authenticated:true,accounts}});
   });
-  await walletPage.route('**/api/market',route=>route.fulfill({json:{candles:[],fees:null,height:null,prices:null,errors:[]}}));
   await walletPage.goto(origin+'/legacy');
   const walletOpener=walletPage.locator('.account-card').filter({hasText:'Alice'}).getByRole('button',{name:'Deposit / Withdraw',exact:true});
   await walletOpener.click();

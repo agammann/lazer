@@ -6,6 +6,7 @@ import { freshPractice, applyPractice, account, margin, pnlAt, liquidationPrice,
 import './practice.css';
 
 const KEY = 'lazer-derivatives-practice-v1';
+const TRADER_KEY = `${KEY}-trader`;
 const number = (v: number) => (v === 0 ? 0 : v).toLocaleString('en-US');
 const signed = (v: number) => `${v >= 0 ? '+' : ''}${number(v)}`;
 type Tab = 'Positions' | 'Orders' | 'Journal';
@@ -24,12 +25,26 @@ export default function Home() {
   const input = useRef<HTMLInputElement>(null), latest = useRef({ state, commands }); useEffect(() => { latest.current = { state, commands }; }, [state, commands]);
   useEffect(() => {
     const timer = setTimeout(() => {
-    try { const saved = sessionStorage.getItem(KEY); if (saved === null) setShowSample(true); else { const restored = replay(JSON.parse(saved)); setState(restored.state); setCommands(restored.commands); setMessage(`Restored ${restored.commands.length} practice commands.`); } }
+    try {
+      const saved = sessionStorage.getItem(KEY);
+      if (saved === null) setShowSample(true);
+      else {
+        const restored = replay(JSON.parse(saved));
+        setState(restored.state); setCommands(restored.commands);
+        setMessage(`Restored ${restored.commands.length} practice commands.`);
+      }
+      if (sessionStorage.getItem(TRADER_KEY) === 'Bob') setTrader('Bob');
+    }
     catch { setError('The saved practice journal could not be restored. This session starts fresh; real Testnet balances are unaffected.'); }
     setReady(true);
     }, 0);
     return () => clearTimeout(timer);
   }, []);
+  function selectTrader(next: Trader) {
+    setTrader(next);
+    try { sessionStorage.setItem(TRADER_KEY, next); }
+    catch { setError('Browser storage is unavailable. Your trader selection may change on reload.'); }
+  }
   function persist(next: Practice, history: Command[]) {
     try { sessionStorage.setItem(KEY, JSON.stringify({ version: 1, commands: history })); }
     catch { throw Error('Browser storage is unavailable. Your balances are unchanged. Allow session storage or free space, then retry.'); }
@@ -96,7 +111,7 @@ export default function Home() {
   return <main className="lz">
     <header className="lz-header"><a href="/" className="lz-brand"><Zap size={30} fill="currentColor" />LAZER</a>
       <nav aria-label="Main navigation">{(['Trade', 'Funding'] as const).map(p => <button key={p} onClick={() => setPanel(p)} className={panel === p ? 'selected' : ''}>{p}</button>)}<button onClick={openJournal}>Journal</button><button className={panel === 'Guide' ? 'selected' : ''} onClick={() => setPanel('Guide')}>Guide</button></nav>
-      <a className="lz-mode" href="/market">Shared test rooms →</a><label className="lz-trader"><span>Trader</span><select aria-label="Active trader" value={trader} onChange={e => setTrader(e.target.value as Trader)}><option>Alice</option><option>Bob</option></select></label>
+      <a className="lz-mode" href="/market">Shared test rooms →</a><label className="lz-trader"><span>Trader</span><select aria-label="Active trader" disabled={!ready} value={trader} onChange={e => selectTrader(e.target.value as Trader)}><option>Alice</option><option>Bob</option></select></label>
     </header>
     <div className="lz-disclosure"><FlaskConical size={20} /><p><strong>Practice sats only.</strong> No real deposits. Alice and Bob trade inside this browser tab. No external liquidity.</p></div>
     {error && <div role="alert" className="lz-error">{error}<button onClick={() => setError('')}>Dismiss</button></div>}

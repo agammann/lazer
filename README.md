@@ -26,7 +26,7 @@ To place the orders yourself, start at step 1.
 4. Press **Settle both sides** to realize the result and release unused margin.
 5. Open **Journal** to export, replay, or restart the test. Try partial fills, canceled orders, and adverse price movements.
 
-The order book uses price then time priority and prevents same-trader matches. Margin and P&L calculations use integer arithmetic. Sessions survive reloads within the same tab. Closing the tab can discard the session; export a journal to preserve it.
+The order book uses price then time priority and prevents same-trader matches. Margin and P&L calculations use integer arithmetic. The journal and active trader survive reloads within the same tab. Closing the tab can discard the session; export a journal to preserve it.
 
 The scenario mechanism settles both sides of a pair together. It does not model a production perpetual market's funding payments, independent close orders, insurance fund, or continuous liquidation process.
 
