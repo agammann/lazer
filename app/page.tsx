@@ -11,6 +11,13 @@ const number = (v: number) => (v === 0 ? 0 : v).toLocaleString('en-US');
 const signed = (v: number) => `${v >= 0 ? '+' : ''}${number(v)}`;
 type Tab = 'Positions' | 'Orders' | 'Journal';
 type Panel = 'Trade' | 'Funding' | 'Guide';
+// Allow indentation in older files, but apply the same compact byte limit in both directions.
+const MAX_FILE_BYTES = 1_000_000;
+function compactJournal(value: unknown) {
+  const blob = new Blob([JSON.stringify(value)], { type: 'application/json' });
+  if (blob.size > 500_000) throw Error('Journal exceeds 500,000 bytes of compact JSON. Your session is unchanged.');
+  return blob;
+}
 function replay(value: unknown): { commands: Command[]; state: Practice } {
   if (!value || typeof value !== 'object' || !('version' in value) || value.version !== 1 || !('commands' in value) || !Array.isArray(value.commands) || value.commands.length > 1_000) throw Error('Invalid Lazer practice journal.');
   let state = freshPractice(); for (const command of value.commands) state = applyPractice(state, command);
@@ -90,19 +97,29 @@ export default function Home() {
     } catch (e) { setError((e as Error).message); }
   }
   function exportJournal() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, mode: 'practice', commands, result: state })], { type: 'application/json' }));
-    const a = document.createElement('a'); a.href = url; a.download = 'lazer-practice-journal.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (!ready) return false;
+    try {
+      const url = URL.createObjectURL(compactJournal({ version: 1, mode: 'practice', commands, result: state }));
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const a = document.createElement('a'); a.href = url; a.download = 'lazer-practice-journal.json'; a.click();
+      return true;
+    } catch (e) { setError((e as Error).message); return false; }
   }
   async function importJournal(file?: File) {
     try {
-      if (!file) return; if (file.size > 500_000) throw Error('Journal must be smaller than 500 KB.');
-      const restored = replay(JSON.parse(await file.text())); persist(restored.state, restored.commands);
+      if (!file) return;
+      if (file.size > MAX_FILE_BYTES) throw Error('Journal file exceeds 1,000,000 bytes.');
+      const value: unknown = JSON.parse(await file.text());
+      compactJournal(value);
+      const restored = replay(value);
+      persist(restored.state, restored.commands);
       setMessage(`Replayed ${restored.commands.length} commands. All balances were recalculated.`); setError('');
     } catch (e) { setError((e as Error).message); }
     if (input.current) input.current.value = '';
   }
   function reset() {
-    try { exportJournal(); persist(freshPractice(), []); setMessage('Previous journal exported. A fresh practice session is ready.'); setError(''); }
+    if (!exportJournal()) return;
+    try { persist(freshPractice(), []); setMessage('Previous journal exported. A fresh practice session is ready.'); setError(''); }
     catch { setError('Browser storage is unavailable. Allow session storage to start a practice session.'); }
   }
   const balance = account(state, trader), open = state.positions.filter(p => p.status === 'open');

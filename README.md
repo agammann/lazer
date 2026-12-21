@@ -6,7 +6,7 @@ A Bitcoin derivatives practice app and developer starter. Explore limit orders, 
 
 Why do two 5% moves produce different results? In the [fictional 100-contract example](tests/derivatives.test.mjs#L7-L12), Alice opens a long at $60,000 with 2× leverage. A 5% rise earns **7,936 practice sats**. A 5% fall costs **8,771 practice sats**. Bob takes the opposite side.
 
-Lazer 1.0.5 marks orders as simulated beside the practice order button. Download the [latest published source release](https://github.com/agammann/lazer/releases/latest).
+Lazer 1.0.6 exports compact practice journals and can replay large, indented journals from v1.0.5. Download the [latest published source release](https://github.com/agammann/lazer/releases/latest).
 
 **Lazer includes a solo practice terminal, server-saved shared test rooms, and reproducible local protocol harnesses.** Shared rooms let two signed-in people trade as Alice and Bob. All derivatives balances are practice sats and cannot be withdrawn.
 

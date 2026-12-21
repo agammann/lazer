@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.6
+
+- Restore compatibility with large, indented v1.0.5 practice journals. Import accepts files up to 1,000,000 bytes and still checks the full compact JSON against the 500,000-byte limit before replaying up to 1,000 commands.
+- Export compact journals and keep the current session if Export & restart cannot prepare a replayable download.
+- Add a one-click practice sample and remember the active trader on reload in the same tab.
+
 ## 1.0.5
 
 - Show a notice beside the order button explaining that orders are simulated in the current tab.

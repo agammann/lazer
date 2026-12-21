@@ -27,7 +27,9 @@ The current milestone includes a local practice terminal, authenticated server-s
 
 The UI calls `lib/derivatives.ts` locally. It does not invoke the legacy money-moving API. A browser-tab `sessionStorage` journal contains commands. On reload or import, Lazer validates and replays those commands from an empty practice state, rather than trusting imported result balances. Import replaces the current practice session. Export the current journal first if it needs to be kept.
 
-Limits are 100 resting orders, 500 historical positions, 2,000 events, and 1,000 commands per session. Export before restarting. The journal is a reproducible local test artifact, not a signed regulatory or tamper-proof audit record.
+Limits are 100 resting orders, 500 historical positions, 2,000 events, and 1,000 commands per session. Journal files may be up to 1,000,000 bytes to allow for indentation in older exports. The complete JSON, including any saved result, must fit in 500,000 UTF-8 bytes when compacted.
+
+**Export & restart** keeps the session if the compact export exceeds that limit. To verify a backup before restarting, use **Export journal** and replay the download in a fresh tab. The journal is a reproducible local test artifact, not a signed regulatory or tamper-proof audit record.
 
 ## Funding packages
 

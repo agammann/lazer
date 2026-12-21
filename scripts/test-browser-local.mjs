@@ -56,11 +56,76 @@ async function download(page,name,filename) {
   const waiting=page.waitForEvent('download'); await page.getByRole('button',{name,exact:true}).click();
   const file=await waiting;await file.saveAs(join(output,filename));return JSON.parse(await readFile(join(output,filename),'utf8'));
 }
+async function checkLargeJournal() {
+  const page = await pageFor();
+  await page.goto(origin, {waitUntil:'networkidle'});
+  await openJournal(page);
+  const input = page.locator('input[type=file]');
+  const upload = text => input.setInputFiles({name:'practice.json', mimeType:'application/json', buffer:Buffer.from(text)});
+  const replayed = page.getByRole('status').filter({hasText:'Replayed 1000 commands'});
+  // Each pair fills above the scenario price and liquidates, producing 1,500 events.
+  const commands = Array.from({length:1000}, (_, i) => ({
+    action:'place', trader:i % 2 ? 'Bob' : 'Alice', side:i % 2 ? 'short' : 'long',
+    price:100000, quantity:1, leverage:5
+  }));
+  const history = {version:1, commands};
+  await upload(JSON.stringify(history));
+  await replayed.waitFor();
+  const saved = await download(page, 'Export journal', 'large.json');
+  assert.deepEqual(saved.commands, commands);
+  assert.deepEqual(saved.result.balances, {Alice:900000, Bob:1100000});
+  const compact = await readFile(join(output,'large.json'), 'utf8');
+  assert.ok(Buffer.byteLength(compact) <= 500_000);
+  const legacy = JSON.stringify(saved, null, 2);
+  assert.ok(Buffer.byteLength(legacy) > 500_000);
+  const restarted = await download(page, 'Export & restart', 'large-restart.json');
+  assert.deepEqual(restarted, saved);
+  assert.deepEqual(await journal(page), {version:1, commands:[]});
+  await page.reload({waitUntil:'networkidle'});
+  await openJournal(page);
+  await upload(legacy);
+  await replayed.waitFor();
+  assert.deepEqual(await journal(page), history);
+  await page.reload({waitUntil:'networkidle'});
+  assert.match(await page.getByRole('status').innerText(), /Restored 1000 practice commands/);
+  await openJournal(page);
+  assert.deepEqual(await download(page, 'Export & restart', 'legacy-restart.json'), saved);
+  await input.setInputFiles(join(output, 'large-restart.json'));
+  await replayed.waitFor();
+  assert.deepEqual(await download(page, 'Export journal', 'replayed.json'), saved);
+  check('1,000 commands survive legacy import, reload, restart and compact file replay');
+
+  for (const [text, error] of [
+    [' '.repeat(1_000_001), /1,000,000/],
+    [JSON.stringify({version:1, commands:[], result:'é'.repeat(250_000)}), /500,000/],
+    [JSON.stringify({version:1, commands:[...commands, commands[0]]}), /Invalid Lazer/],
+    [JSON.stringify({version:1, commands:[{action:'mark', price:999}]}), /Price must/],
+    ['{bad json', /JSON/i],
+  ]) {
+    await upload(text);
+    await page.getByRole('alert').filter({hasText:error}).waitFor();
+    assert.deepEqual(await journal(page), history);
+    await page.getByRole('button',{name:'Dismiss'}).click();
+  }
+  check('Raw and compact byte limits, command count, invalid commands and malformed JSON preserve the session');
+
+  // An imported command can carry extra data that leaves no room for the replay result.
+  const padded = {version:1, commands:[{action:'mark', price:60000, note:''}]};
+  padded.commands[0].note = 'x'.repeat(500_000 - Buffer.byteLength(JSON.stringify(padded)));
+  await upload(JSON.stringify(padded).padEnd(1_000_000));
+  await page.getByRole('status').filter({hasText:'Replayed 1 commands'}).waitFor();
+  await page.getByRole('button',{name:'Export & restart'}).click();
+  await page.getByRole('alert').filter({hasText:/500,000/}).waitFor();
+  assert.deepEqual(await journal(page), padded);
+  await page.context().close();
+  check('Exact size limits are inclusive and restart retains the session if the export would exceed them');
+}
 try {
   for(const file of ['0000_abnormal_dragon_lord.sql','0001_overconfident_doctor_doom.sql'])execFileSync(process.execPath,['--import','./scripts/sites-env.mjs','node_modules/wrangler/bin/wrangler.js','d1','execute','DB','--local','--config','dist/server/wrangler.json','--persist-to',stateDirectory,'--file','drizzle/'+file],{cwd:root,windowsHide:true,stdio:'pipe'});
   await start();
   browser=await chromium.launch({headless:true,args:['--enable-features=WebMCP'],...(process.env.LAZER_BROWSER_CHANNEL?{channel:process.env.LAZER_BROWSER_CHANNEL}:{})});
   report.browser=browser.version();
+  await checkLargeJournal();
   const sample=await pageFor();
   await sample.goto(origin,{waitUntil:'networkidle'});
   const runSample=sample.getByRole('button',{name:'Run sample & open Journal'});
