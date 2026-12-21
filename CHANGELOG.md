@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.7
+
+- Separate journal export from restart. A blocked or canceled download leaves the practice session intact.
+- Choose **Verify backup & restart**, select the current unmodified export and confirm to clear the journal. A stale file, a changed journal or a failed storage write leaves the session in place.
+
 ## 1.0.6
 
 - Restore compatibility with large, indented v1.0.5 practice journals. Import accepts files up to 1,000,000 bytes and still checks the full compact JSON against the 500,000-byte limit before replaying up to 1,000 commands.

@@ -25,6 +25,8 @@ function replay(value: unknown): { commands: Command[]; state: Practice } {
 }
 export default function Home() {
   const [state, setState] = useState(freshPractice), [commands, setCommands] = useState<Command[]>([]), [ready, setReady] = useState(false);
+  const backupInput = useRef<HTMLInputElement>(null);
+  const [unreadable, setUnreadable] = useState<string | null>(null);
   const [showSample, setShowSample] = useState(false);
   const [trader, setTrader] = useState<Trader>('Alice'), [side, setSide] = useState<Direction>('long');
   const [price, setPrice] = useState('60000'), [quantity, setQuantity] = useState('100'), [leverage, setLeverage] = useState(2);
@@ -32,17 +34,21 @@ export default function Home() {
   const input = useRef<HTMLInputElement>(null), latest = useRef({ state, commands }); useEffect(() => { latest.current = { state, commands }; }, [state, commands]);
   useEffect(() => {
     const timer = setTimeout(() => {
+    let saved: string | null = null;
     try {
-      const saved = sessionStorage.getItem(KEY);
+      saved = sessionStorage.getItem(KEY);
       if (saved === null) setShowSample(true);
       else {
         const restored = replay(JSON.parse(saved));
         setState(restored.state); setCommands(restored.commands);
         setMessage(`Restored ${restored.commands.length} practice commands.`);
       }
-      if (sessionStorage.getItem(TRADER_KEY) === 'Bob') setTrader('Bob');
+    } catch {
+      setUnreadable(saved);
+      setError('The saved practice journal could not be restored. This session starts fresh; real Testnet balances are unaffected.');
     }
-    catch { setError('The saved practice journal could not be restored. This session starts fresh; real Testnet balances are unaffected.'); }
+    try { if (sessionStorage.getItem(TRADER_KEY) === 'Bob') setTrader('Bob'); }
+    catch { setError('Browser storage is unavailable. Your trader selection could not be restored.'); }
     setReady(true);
     }, 0);
     return () => clearTimeout(timer);
@@ -55,6 +61,7 @@ export default function Home() {
   function persist(next: Practice, history: Command[]) {
     try { sessionStorage.setItem(KEY, JSON.stringify({ version: 1, commands: history })); }
     catch { throw Error('Browser storage is unavailable. Your balances are unchanged. Allow session storage or free space, then retry.'); }
+    setUnreadable(null);
     setShowSample(false);
     latest.current = { state: next, commands: history }; setState(next); setCommands(history);
   }
@@ -96,14 +103,18 @@ export default function Home() {
       requestAnimationFrame(() => document.querySelector<HTMLLIElement>('.lz-journal li')?.focus());
     } catch (e) { setError((e as Error).message); }
   }
+  function journalBackup() {
+    return compactJournal({ version: 1, mode: 'practice', commands, result: state });
+  }
   function exportJournal() {
-    if (!ready) return false;
+    if (!ready) return;
     try {
-      const url = URL.createObjectURL(compactJournal({ version: 1, mode: 'practice', commands, result: state }));
+      const url = URL.createObjectURL(journalBackup());
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       const a = document.createElement('a'); a.href = url; a.download = 'lazer-practice-journal.json'; a.click();
-      return true;
-    } catch (e) { setError((e as Error).message); return false; }
+      setError('');
+      setMessage('Download requested. Check your downloads before restarting. Your journal is unchanged.');
+    } catch (e) { setError((e as Error).message); }
   }
   async function importJournal(file?: File) {
     try {
@@ -117,10 +128,30 @@ export default function Home() {
     } catch (e) { setError((e as Error).message); }
     if (input.current) input.current.value = '';
   }
-  function reset() {
-    if (!exportJournal()) return;
-    try { persist(freshPractice(), []); setMessage('Previous journal exported. A fresh practice session is ready.'); setError(''); }
-    catch { setError('Browser storage is unavailable. Allow session storage to start a practice session.'); }
+  async function restart(file?: File) {
+    if (!ready) return;
+    try {
+      if (unreadable !== null) {
+        if (!window.confirm('Discard the unreadable saved journal and restart? This cannot be undone.')) return;
+      } else {
+        if (!file || !commands.length) return;
+        const expected = journalBackup();
+        const mismatch = 'Backup does not match this journal. Export the current journal and select that file.';
+        if (file.size !== expected.size) throw Error(mismatch);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const original = new Uint8Array(await expected.arrayBuffer());
+        if (!bytes.every((byte, i) => byte === original[i])) throw Error(mismatch);
+        if (latest.current.commands !== commands) throw Error(mismatch);
+        if (!window.confirm('Backup verified. Clear all ' + commands.length + ' practice commands and restart?')) return;
+      }
+      // The journal may have changed while the file was being read.
+      const saved = unreadable ?? JSON.stringify({ version: 1, commands });
+      if (latest.current.commands !== commands || sessionStorage.getItem(KEY) !== saved) {
+        throw Error('The saved journal changed. Reload and check it before restarting.');
+      }
+      persist(freshPractice(), []);
+      setMessage('A fresh practice session is ready.'); setError('');
+    } catch (e) { setError((e as Error).message); }
   }
   const balance = account(state, trader), open = state.positions.filter(p => p.status === 'open');
   let required: number | null = null; try { required = margin(Number(quantity), Number(price), leverage); } catch {}
@@ -165,7 +196,22 @@ export default function Home() {
       <section id="practice-ledger" className="lz-panel lz-ledger"><div className="lz-tabs" role="group" aria-label="Account views">{(['Positions', 'Orders', 'Journal'] as const).map(t => <button id={t === 'Journal' ? 'journal-tab' : undefined} aria-pressed={t === tab} className={t === tab ? 'selected' : ''} key={t} onClick={() => setTab(t)}>{t}{t === 'Positions' && open.length > 0 ? ` (${open.length})` : ''}</button>)}</div>
         {tab === 'Positions' ? open.length ? <div className="lz-table-wrap"><table><thead><tr><th>Position</th><th>Side</th><th>Contracts</th><th>Entry USD</th><th>Margin sats</th><th>Liquidation USD*</th><th>P&amp;L sats</th><th>Action</th></tr></thead><tbody>{open.map(p => { const isLong = p.long === trader, pnl = pnlAt(p, state.price) * (isLong ? 1 : -1), liq = liquidationPrice(p, isLong ? 'long' : 'short'); return <tr key={p.id}><td>#{p.id} BTC/USD</td><td className={isLong ? 'long' : 'short'}>{isLong ? 'Long' : 'Short'}</td><td>{p.quantity}</td><td>{number(p.entry)}</td><td>{number(isLong ? p.longMargin : p.shortMargin)}</td><td>{liq ? number(Math.round(liq)) : 'None'}</td><td className={pnl >= 0 ? 'long' : 'short'}>{signed(pnl)}</td><td><button onClick={() => act({ action: 'close', trader, positionId: p.id })}>Settle both sides</button></td></tr>; })}</tbody></table><p className="lz-caption">*Estimate before rounding. Either side reaching maintenance closes the pair. Scenario losses are capped at posted margin; this is not a live liquidation or exit order.</p></div> : <div className="lz-empty"><FileText size={28} /><h3>No open positions</h3><p>Place an order, then switch to Bob to take the other side.</p></div>
           : tab === 'Orders' ? state.orders.length ? <div className="lz-table-wrap"><table><thead><tr><th>Order</th><th>Trader</th><th>Side</th><th>Limit USD</th><th>Remaining</th><th>Action</th></tr></thead><tbody>{state.orders.map(o => <tr key={o.id}><td>#{o.id}</td><td>{o.trader}</td><td className={o.side}>{o.side}</td><td>{number(o.price)}</td><td>{o.remaining}</td><td><button disabled={o.trader !== trader} onClick={() => act({ action: 'cancel', trader, orderId: o.id })}>Cancel</button></td></tr>)}</tbody></table></div> : <div className="lz-empty"><p>No open orders. Submitted orders will appear here.</p></div>
-          : <div className="lz-journal"><div className="lz-journal-tools"><button onClick={exportJournal}><Download size={15} />Export journal</button><button onClick={() => input.current?.click()}>Import &amp; replay</button><button onClick={reset}>Export &amp; restart</button><input ref={input} hidden type="file" accept="application/json,.json" onChange={e => void importJournal(e.target.files?.[0])} /></div>{state.events.length ? <ol>{state.events.slice().reverse().map((e, i) => <li key={e.seq} tabIndex={i === 0 ? -1 : undefined}><span>#{e.seq}</span>{e.message}</li>)}</ol> : <p className="lz-caption">Your orders, matches, and settlements will appear here. Exported journals can be replayed to recalculate the same balances.</p>}</div>}
+          : <div className="lz-journal">
+            <div className="lz-journal-tools">
+              <button disabled={!ready || unreadable !== null} onClick={exportJournal}><Download size={15} />Export journal</button>
+              <button onClick={() => input.current?.click()}>Import &amp; replay</button>
+              <input ref={input} aria-label="Import journal" hidden type="file" accept="application/json,.json" onChange={e => void importJournal(e.target.files?.[0])} />
+              {unreadable !== null
+                ? <button onClick={() => void restart()}>Discard unreadable journal</button>
+                : <button disabled={!ready || !commands.length} onClick={() => backupInput.current?.click()}>Verify backup &amp; restart</button>}
+              <input ref={backupInput} aria-label="Verify journal backup" hidden type="file" accept="application/json,.json" onChange={e => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                void restart(file);
+              }} />
+            </div>
+            {commands.length > 0 && <p className="lz-caption">To restart, export the journal, select the downloaded file for verification, then confirm.</p>}
+            {state.events.length ? <ol>{state.events.slice().reverse().map((e, i) => <li key={e.seq} tabIndex={i === 0 ? -1 : undefined}><span>#{e.seq}</span>{e.message}</li>)}</ol> : <p className="lz-caption">Your orders, matches, and settlements will appear here. Exported journals can be replayed to recalculate the same balances.</p>}</div>}
       </section>
     </> : panel === 'Funding' ? <section className="lz-panel lz-info"><h2>Bitcoin trading. Lightning funding.</h2><p>Lightning is the funding and withdrawal network for Lazer. Trading happens in Lazer’s own order book.</p><div className="lz-rails">{[
       { name: 'Lightning', asset: 'BTC · sats', text: 'Lightning invoices for deposits and withdrawals. A local Bitcoin Core/LND round trip is verified: 100,000 sats in and 15,000 sats returned. App funding still needs a reconciled collateral bridge.', href: 'https://github.com/lightningnetwork/lnd', package: 'LND + invoices' },

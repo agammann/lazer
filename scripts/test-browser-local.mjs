@@ -56,11 +56,115 @@ async function download(page,name,filename) {
   const waiting=page.waitForEvent('download'); await page.getByRole('button',{name,exact:true}).click();
   const file=await waiting;await file.saveAs(join(output,filename));return JSON.parse(await readFile(join(output,filename),'utf8'));
 }
+async function chooseBackup(page, file) {
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', {name:'Verify backup & restart'}).click();
+  await (await chooser).setFiles(file);
+}
+async function confirmAction(page, action, message, accept = true) {
+  const waiting = page.waitForEvent('dialog');
+  const pending = action();
+  const dialog = await waiting;
+  assert.equal(dialog.type(), 'confirm');
+  assert.match(dialog.message(), message);
+  if (accept) await dialog.accept(); else await dialog.dismiss();
+  await pending;
+}
+async function verifyRestart(page, filename, accept = true) {
+  await confirmAction(page, () => chooseBackup(page, join(output, filename)), /Backup verified.*restart/, accept);
+}
+async function checkRestartSafety() {
+  const page = await pageFor();
+  await page.setViewportSize({width:390, height:844});
+  await page.goto(origin, {waitUntil:'networkidle'});
+  await page.getByRole('button', {name:'Run sample & open Journal'}).click();
+  const before = await journal(page);
+  const exportButton = page.getByRole('button', {name:'Export journal'});
+  const saved = await download(page, 'Export journal', 'before.json');
+  assert.deepEqual(await journal(page), before);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+
+  // Chromium cancels the download after click() returns successfully.
+  const session = await page.context().newCDPSession(page);
+  const {targetInfo} = await session.send('Target.getTargetInfo');
+  const cdp = await browser.newBrowserCDPSession();
+  await cdp.send('Browser.setDownloadBehavior', {behavior:'deny', browserContextId:targetInfo.browserContextId, eventsEnabled:true});
+  const failed = page.waitForEvent('download');
+  await exportButton.click();
+  assert.equal(await (await failed).failure(), 'canceled');
+  assert.deepEqual(await journal(page), before);
+  await cdp.detach();
+  await page.evaluate(() => { HTMLAnchorElement.prototype.click = () => {}; });
+  await exportButton.click();
+  await page.getByRole('status').filter({hasText:'Download requested'}).waitFor();
+  assert.deepEqual(await journal(page), before);
+  await page.reload({waitUntil:'networkidle'});
+  assert.deepEqual(await journal(page), before);
+  await openJournal(page);
+  check('Blocked and no-op downloads preserve the practice journal through reload');
+
+  await chooseBackup(page, []);
+  assert.deepEqual(await journal(page), before);
+  await verifyRestart(page, 'before.json', false);
+  assert.deepEqual(await journal(page), before);
+  const mismatch = page.getByRole('alert').filter({hasText:'does not match'});
+  const changed = JSON.stringify(saved).replace('60000', '61000');
+  assert.notEqual(changed, JSON.stringify(saved));
+  for (const body of [changed, '{bad', ' '.repeat(1_000_001)]) {
+    await chooseBackup(page, {name:'backup.json', mimeType:'application/json', buffer:Buffer.from(body)});
+    await mismatch.waitFor();
+    assert.deepEqual(await journal(page), before);
+    await page.getByRole('button', {name:'Dismiss'}).click();
+  }
+  check('Canceling selection or confirmation and invalid, oversized or same-size modified backups never reset');
+
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = async function() {
+      await new Promise(resolve => { window.finishRead = resolve; });
+      return read.call(this);
+    };
+  });
+  await chooseBackup(page, join(output, 'before.json'));
+  await page.waitForFunction(() => !!window.finishRead);
+  await page.getByRole('button', {name:/Price \+5%/}).click();
+  const updated = await journal(page);
+  assert.equal(updated.commands.length, 3);
+  await page.evaluate(() => window.finishRead());
+  await mismatch.waitFor();
+  assert.deepEqual(await journal(page), updated);
+  await page.reload({waitUntil:'networkidle'});
+  await openJournal(page);
+  await chooseBackup(page, join(output, 'before.json'));
+  await mismatch.waitFor();
+  assert.deepEqual(await journal(page), updated);
+  check('A change during verification and a stale backup after reload preserve newer commands');
+  await page.context().close();
+
+  const retry = await pageFor();
+  await retry.setViewportSize({width:390, height:844});
+  await retry.goto(origin, {waitUntil:'networkidle'});
+  await retry.getByRole('button', {name:'Run sample & open Journal'}).click();
+  await retry.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException('No space', 'QuotaExceededError'); };
+  });
+  await verifyRestart(retry, 'before.json');
+  await retry.getByRole('alert').filter({hasText:'storage is unavailable'}).waitFor();
+  assert.deepEqual(await journal(retry), before);
+  await retry.reload({waitUntil:'networkidle'});
+  await openJournal(retry);
+  assert.deepEqual(await journal(retry), before);
+  await verifyRestart(retry, 'before.json');
+  await retry.reload({waitUntil:'networkidle'});
+  assert.deepEqual(await journal(retry), {version:1, commands:[]});
+  await retry.context().close();
+  check('Quota failure retains the journal and a confirmed matching backup permits restart after reload');
+}
 async function checkLargeJournal() {
   const page = await pageFor();
   await page.goto(origin, {waitUntil:'networkidle'});
   await openJournal(page);
-  const input = page.locator('input[type=file]');
+  const input = page.getByLabel('Import journal', {exact:true});
   const upload = text => input.setInputFiles({name:'practice.json', mimeType:'application/json', buffer:Buffer.from(text)});
   const replayed = page.getByRole('status').filter({hasText:'Replayed 1000 commands'});
   // Each pair fills above the scenario price and liquidates, producing 1,500 events.
@@ -78,8 +182,10 @@ async function checkLargeJournal() {
   assert.ok(Buffer.byteLength(compact) <= 500_000);
   const legacy = JSON.stringify(saved, null, 2);
   assert.ok(Buffer.byteLength(legacy) > 500_000);
-  const restarted = await download(page, 'Export & restart', 'large-restart.json');
-  assert.deepEqual(restarted, saved);
+  assert.deepEqual(await journal(page), history);
+  await verifyRestart(page, 'large.json', false);
+  assert.deepEqual(await journal(page), history);
+  await verifyRestart(page, 'large.json');
   assert.deepEqual(await journal(page), {version:1, commands:[]});
   await page.reload({waitUntil:'networkidle'});
   await openJournal(page);
@@ -89,8 +195,10 @@ async function checkLargeJournal() {
   await page.reload({waitUntil:'networkidle'});
   assert.match(await page.getByRole('status').innerText(), /Restored 1000 practice commands/);
   await openJournal(page);
-  assert.deepEqual(await download(page, 'Export & restart', 'legacy-restart.json'), saved);
-  await input.setInputFiles(join(output, 'large-restart.json'));
+  assert.deepEqual(await download(page, 'Export journal', 'legacy-restart.json'), saved);
+  await verifyRestart(page, 'legacy-restart.json');
+  assert.deepEqual(await journal(page), {version:1, commands:[]});
+  await input.setInputFiles(join(output, 'large.json'));
   await replayed.waitFor();
   assert.deepEqual(await download(page, 'Export journal', 'replayed.json'), saved);
   check('1,000 commands survive legacy import, reload, restart and compact file replay');
@@ -114,7 +222,10 @@ async function checkLargeJournal() {
   padded.commands[0].note = 'x'.repeat(500_000 - Buffer.byteLength(JSON.stringify(padded)));
   await upload(JSON.stringify(padded).padEnd(1_000_000));
   await page.getByRole('status').filter({hasText:'Replayed 1 commands'}).waitFor();
-  await page.getByRole('button',{name:'Export & restart'}).click();
+  await page.getByRole('button',{name:'Export journal'}).click();
+  await page.getByRole('alert').filter({hasText:/500,000/}).waitFor();
+  await page.getByRole('button',{name:'Dismiss'}).click();
+  await chooseBackup(page, join(output, 'large.json'));
   await page.getByRole('alert').filter({hasText:/500,000/}).waitFor();
   assert.deepEqual(await journal(page), padded);
   await page.context().close();
@@ -126,6 +237,7 @@ try {
   browser=await chromium.launch({headless:true,args:['--enable-features=WebMCP'],...(process.env.LAZER_BROWSER_CHANNEL?{channel:process.env.LAZER_BROWSER_CHANNEL}:{})});
   report.browser=browser.version();
   await checkLargeJournal();
+  await checkRestartSafety();
   const sample=await pageFor();
   await sample.goto(origin,{waitUntil:'networkidle'});
   const runSample=sample.getByRole('button',{name:'Run sample & open Journal'});
@@ -168,15 +280,17 @@ try {
   assert.equal(await trader.inputValue(),'Alice');
   await openJournal(page);const saved=await download(page,'Export journal','journal.json');
   const other=await pageFor();await other.goto(origin,{waitUntil:'networkidle'});await openJournal(other);
-  await other.locator('input[type=file]').setInputFiles({name:'journal.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...saved,result:{balances:{Alice:999999999}}}))});
+  await other.getByLabel('Import journal', {exact:true}).setInputFiles({name:'journal.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...saved,result:{balances:{Alice:999999999}}}))});
   await other.getByRole('status').filter({hasText:'Replayed 4 commands'}).waitFor();assert.match(await other.locator('.lz-footer').innerText(),/1,007,936 sats/);
   const before=await journal(other);
-  await other.locator('input[type=file]').setInputFiles({name:'bad.json',mimeType:'application/json',buffer:Buffer.from('{"version":2,"commands":[]}')});
+  await other.getByLabel('Import journal', {exact:true}).setInputFiles({name:'bad.json',mimeType:'application/json',buffer:Buffer.from('{"version":2,"commands":[]}')});
   await other.getByRole('alert').waitFor();assert.deepEqual(await journal(other),before);
   check('Export/replay recalculates balances and invalid import preserves the current journal');
-  const restarted=await download(other,'Export & restart','restart-journal.json');assert.deepEqual(restarted.commands,saved.commands);
+  const restarted=await download(other,'Export journal','restart-journal.json');assert.deepEqual(restarted.commands,saved.commands);
+  assert.deepEqual(await journal(other),before);
+  await verifyRestart(other,'restart-journal.json');
   assert.match(await other.locator('.lz-footer').innerText(),/1,000,000 sats/);assert.equal((await journal(other)).commands.length,0);
-  check('Export and restart saves the previous journal before resetting practice');
+  check('A separate verified and confirmed restart clears practice');
   await other.getByRole('button',{name:'Trade',exact:true}).click();
   await other.getByRole('button',{name:'Place practice long',exact:true}).focus();await other.keyboard.press('Enter');
   await other.getByRole('group',{name:'Account views'}).getByRole('button',{name:'Orders',exact:true}).click();
@@ -187,7 +301,12 @@ try {
   const corrupt=await pageFor();await corrupt.addInitScript(k=>sessionStorage.setItem(k,'{bad journal'),key);await corrupt.goto(origin,{waitUntil:'networkidle'});
   assert.match(await corrupt.getByRole('alert').innerText(),/could not be restored/);assert.match(await corrupt.locator('.lz-footer').innerText(),/1,000,000 sats/);
   assert.equal(await corrupt.locator('.lz-sample').count(),0);
-  await openJournal(corrupt);await download(corrupt,'Export & restart','corrupt-restart.json');assert.equal((await journal(corrupt)).commands.length,0);
+  await openJournal(corrupt);
+  const discard = () => corrupt.getByRole('button',{name:'Discard unreadable journal'}).click();
+  await confirmAction(corrupt, discard, /Discard the unreadable/, false);
+  assert.equal(await corrupt.evaluate(k=>sessionStorage.getItem(k),key),'{bad journal');
+  await confirmAction(corrupt, discard, /Discard the unreadable/);
+  assert.equal((await journal(corrupt)).commands.length,0);
   check('Corrupt stored journal offers an explicit fresh-session recovery');
   const blocked=await pageFor();await blocked.goto(origin,{waitUntil:'networkidle'});
   await blocked.evaluate(()=>{window.originalStorageWrite=Storage.prototype.setItem;Storage.prototype.setItem=function(){throw new DOMException('Storage test quota','QuotaExceededError');};});

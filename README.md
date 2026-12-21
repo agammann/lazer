@@ -6,7 +6,7 @@ A Bitcoin derivatives practice app and developer starter. Explore limit orders, 
 
 Why do two 5% moves produce different results? In the [fictional 100-contract example](tests/derivatives.test.mjs#L7-L12), Alice opens a long at $60,000 with 2× leverage. A 5% rise earns **7,936 practice sats**. A 5% fall costs **8,771 practice sats**. Bob takes the opposite side.
 
-Lazer 1.0.6 exports compact practice journals and can replay large, indented journals from v1.0.5. Download the [latest published source release](https://github.com/agammann/lazer/releases/latest).
+Lazer 1.0.7 verifies your saved practice journal before restart and still replays large, indented journals from v1.0.5. Download the [latest published source release](https://github.com/agammann/lazer/releases/latest).
 
 **Lazer includes a solo practice terminal, server-saved shared test rooms, and reproducible local protocol harnesses.** Shared rooms let two signed-in people trade as Alice and Bob. All derivatives balances are practice sats and cannot be withdrawn.
 
@@ -26,7 +26,7 @@ To place the orders yourself, start at step 1.
 2. Switch to Bob and place a **Short** with the same values. Each trader reserves 83,334 practice sats.
 3. Press **Price +5%**. At $63,000, Alice gains 7,936 sats and Bob loses 7,936 sats.
 4. Open **Positions** and press **Settle both sides** to realize the result and release unused margin.
-5. Open **Journal** to export, replay, or restart the test. Try partial fills, canceled orders, and adverse price movements.
+5. Open **Journal** and choose **Export journal**. To start over, choose **Verify backup & restart**, select the downloaded file and confirm. Use **Import & replay** to restore a journal.
 
 The order book uses price then time priority and prevents same-trader matches. Margin and P&L calculations use integer arithmetic. The journal and active trader survive reloads within the same tab. Closing the tab can discard the session; export a journal to preserve it.
 

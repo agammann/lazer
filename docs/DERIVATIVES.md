@@ -29,7 +29,9 @@ The UI calls `lib/derivatives.ts` locally. It does not invoke the legacy money-m
 
 Limits are 100 resting orders, 500 historical positions, 2,000 events, and 1,000 commands per session. Journal files may be up to 1,000,000 bytes to allow for indentation in older exports. The complete JSON, including any saved result, must fit in 500,000 UTF-8 bytes when compacted.
 
-**Export & restart** keeps the session if the compact export exceeds that limit. To verify a backup before restarting, use **Export journal** and replay the download in a fresh tab. The journal is a reproducible local test artifact, not a signed regulatory or tamper-proof audit record.
+**Export journal** requests a download and keeps your session intact. To start over, choose **Verify backup & restart**, select the downloaded JSON file and confirm. Lazer compares the file byte for byte with the current compact export. If you changed the journal, edited the file or imported an older indented journal, export again first. Canceling either step, a failed verification or a storage error leaves the journal in place.
+
+If a saved journal cannot be restored, **Discard unreadable journal** requires separate confirmation. The journal is a reproducible local test artifact, not a signed regulatory or tamper-proof audit record.
 
 ## Funding packages
 
