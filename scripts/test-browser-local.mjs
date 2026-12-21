@@ -61,17 +61,26 @@ async function chooseBackup(page, file) {
   await page.getByRole('button', {name:'Verify backup & restart'}).click();
   await (await chooser).setFiles(file);
 }
-async function confirmAction(page, action, message, accept = true) {
+async function confirmRestart(page, action, message, outcome = 'success') {
   const waiting = page.waitForEvent('dialog');
   const pending = action();
   const dialog = await waiting;
   assert.equal(dialog.type(), 'confirm');
   assert.match(dialog.message(), message);
-  if (accept) await dialog.accept(); else await dialog.dismiss();
+  if (outcome === 'cancel') await dialog.dismiss(); else await dialog.accept();
   await pending;
+  if (outcome === 'cancel') return;
+  if (outcome === 'quota') {
+    await page.getByRole('alert').filter({hasText:'storage is unavailable'}).waitFor();
+    return;
+  }
+  // Accepting the dialog can finish before React renders the reset.
+  await page.getByRole('status').filter({hasText:'A fresh practice session is ready.'}).waitFor();
+  await page.locator('.lz-footer').getByText('1,000,000 sats', {exact:true}).waitFor();
+  assert.deepEqual(await journal(page), {version:1, commands:[]});
 }
-async function verifyRestart(page, filename, accept = true) {
-  await confirmAction(page, () => chooseBackup(page, join(output, filename)), /Backup verified.*restart/, accept);
+async function verifyRestart(page, filename, outcome) {
+  await confirmRestart(page, () => chooseBackup(page, join(output, filename)), /Backup verified.*restart/, outcome);
 }
 async function checkRestartSafety() {
   const page = await pageFor();
@@ -105,7 +114,7 @@ async function checkRestartSafety() {
 
   await chooseBackup(page, []);
   assert.deepEqual(await journal(page), before);
-  await verifyRestart(page, 'before.json', false);
+  await verifyRestart(page, 'before.json', 'cancel');
   assert.deepEqual(await journal(page), before);
   const mismatch = page.getByRole('alert').filter({hasText:'does not match'});
   const changed = JSON.stringify(saved).replace('60000', '61000');
@@ -148,8 +157,7 @@ async function checkRestartSafety() {
   await retry.evaluate(() => {
     Storage.prototype.setItem = () => { throw new DOMException('No space', 'QuotaExceededError'); };
   });
-  await verifyRestart(retry, 'before.json');
-  await retry.getByRole('alert').filter({hasText:'storage is unavailable'}).waitFor();
+  await verifyRestart(retry, 'before.json', 'quota');
   assert.deepEqual(await journal(retry), before);
   await retry.reload({waitUntil:'networkidle'});
   await openJournal(retry);
@@ -183,7 +191,7 @@ async function checkLargeJournal() {
   const legacy = JSON.stringify(saved, null, 2);
   assert.ok(Buffer.byteLength(legacy) > 500_000);
   assert.deepEqual(await journal(page), history);
-  await verifyRestart(page, 'large.json', false);
+  await verifyRestart(page, 'large.json', 'cancel');
   assert.deepEqual(await journal(page), history);
   await verifyRestart(page, 'large.json');
   assert.deepEqual(await journal(page), {version:1, commands:[]});
@@ -303,9 +311,9 @@ try {
   assert.equal(await corrupt.locator('.lz-sample').count(),0);
   await openJournal(corrupt);
   const discard = () => corrupt.getByRole('button',{name:'Discard unreadable journal'}).click();
-  await confirmAction(corrupt, discard, /Discard the unreadable/, false);
+  await confirmRestart(corrupt, discard, /Discard the unreadable/, 'cancel');
   assert.equal(await corrupt.evaluate(k=>sessionStorage.getItem(k),key),'{bad journal');
-  await confirmAction(corrupt, discard, /Discard the unreadable/);
+  await confirmRestart(corrupt, discard, /Discard the unreadable/);
   assert.equal((await journal(corrupt)).commands.length,0);
   check('Corrupt stored journal offers an explicit fresh-session recovery');
   const blocked=await pageFor();await blocked.goto(origin,{waitUntil:'networkidle'});
