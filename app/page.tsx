@@ -13,10 +13,15 @@ type Tab = 'Positions' | 'Orders' | 'Journal';
 type Panel = 'Trade' | 'Funding' | 'Guide';
 // Allow indentation in older files, but apply the same compact byte limit in both directions.
 const MAX_FILE_BYTES = 1_000_000;
-function compactJournal(value: unknown) {
-  const blob = new Blob([JSON.stringify(value)], { type: 'application/json' });
-  if (blob.size > 500_000) throw Error('Journal exceeds 500,000 bytes of compact JSON. Your session is unchanged.');
-  return blob;
+const MAX_COMPACT_BYTES = 500_000;
+const jsonBlob = (json: string) => new Blob([json], { type: 'application/json' });
+const historyJSON = (commands: Command[]) => JSON.stringify({ version: 1, commands });
+function checkSize(json: string) {
+  if (jsonBlob(json).size > MAX_COMPACT_BYTES) throw Error('Journal exceeds 500,000 bytes of compact JSON. Your session is unchanged.');
+}
+function readSaved() {
+  try { return sessionStorage.getItem(KEY); }
+  catch { throw Error('Browser storage is unavailable. Allow session storage and reload before changing the journal.'); }
 }
 function replay(value: unknown): { commands: Command[]; state: Practice } {
   if (!value || typeof value !== 'object' || !('version' in value) || value.version !== 1 || !('commands' in value) || !Array.isArray(value.commands) || value.commands.length > 1_000) throw Error('Invalid Lazer practice journal.');
@@ -24,52 +29,83 @@ function replay(value: unknown): { commands: Command[]; state: Practice } {
   return { commands: value.commands, state };
 }
 export default function Home() {
-  const [state, setState] = useState(freshPractice), [commands, setCommands] = useState<Command[]>([]), [ready, setReady] = useState(false);
+  const [state, setState] = useState(freshPractice), [commands, setCommands] = useState<Command[]>([]);
   const backupInput = useRef<HTMLInputElement>(null);
-  const [unreadable, setUnreadable] = useState<string | null>(null);
+  const [lock, setLock] = useState<'loading' | 'unavailable' | 'unreadable' | 'oversized' | null>('loading');
+  const ready = lock === null;
+  const snapshot = useRef<{ commands: Command[]; saved: string | null } | null>(null);
+  const importId = useRef(0);
   const [showSample, setShowSample] = useState(false);
   const [trader, setTrader] = useState<Trader>('Alice'), [side, setSide] = useState<Direction>('long');
   const [price, setPrice] = useState('60000'), [quantity, setQuantity] = useState('100'), [leverage, setLeverage] = useState(2);
   const [tab, setTab] = useState<Tab>('Positions'), [panel, setPanel] = useState<Panel>('Trade'), [error, setError] = useState(''), [message, setMessage] = useState('');
-  const input = useRef<HTMLInputElement>(null), latest = useRef({ state, commands }); useEffect(() => { latest.current = { state, commands }; }, [state, commands]);
+  const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const timer = setTimeout(() => {
-    let saved: string | null = null;
-    try {
-      saved = sessionStorage.getItem(KEY);
-      if (saved === null) setShowSample(true);
-      else {
-        const restored = replay(JSON.parse(saved));
-        setState(restored.state); setCommands(restored.commands);
-        setMessage(`Restored ${restored.commands.length} practice commands.`);
+      let saved: string | null;
+      try { saved = readSaved(); }
+      catch (e) {
+        setLock('unavailable');
+        setError((e as Error).message);
+        return;
       }
-    } catch {
-      setUnreadable(saved);
-      setError('The saved practice journal could not be restored. This session starts fresh; real Testnet balances are unaffected.');
-    }
-    try { if (sessionStorage.getItem(TRADER_KEY) === 'Bob') setTrader('Bob'); }
-    catch { setError('Browser storage is unavailable. Your trader selection could not be restored.'); }
-    setReady(true);
+      try {
+        const restored = saved === null ? { state: freshPractice(), commands: [] } : replay(JSON.parse(saved));
+        snapshot.current = { saved, commands: restored.commands };
+        setState(restored.state); setCommands(restored.commands);
+        if (jsonBlob(historyJSON(restored.commands)).size > MAX_COMPACT_BYTES) {
+          setLock('oversized');
+          setError('Saved commands exceed 500,000 bytes. This journal is read-only. Open Journal to download the original for recovery.');
+          return;
+        }
+        setLock(null);
+        if (saved === null) setShowSample(true);
+        else setMessage(`Restored ${restored.commands.length} practice commands.`);
+      } catch {
+        const empty: Command[] = [];
+        snapshot.current = { saved, commands: empty };
+        setCommands(empty);
+        setLock('unreadable');
+        setError('The saved practice journal could not be restored. Changes are blocked. Open Journal to confirm discard only if you no longer need it.');
+        return;
+      }
+      try { if (sessionStorage.getItem(TRADER_KEY) === 'Bob') setTrader('Bob'); }
+      catch { setError('Browser storage is unavailable. Your trader selection could not be restored.'); }
     }, 0);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      snapshot.current = null;
+    };
   }, []);
   function selectTrader(next: Trader) {
     setTrader(next);
     try { sessionStorage.setItem(TRADER_KEY, next); }
     catch { setError('Browser storage is unavailable. Your trader selection may change on reload.'); }
   }
-  function persist(next: Practice, history: Command[]) {
-    try { sessionStorage.setItem(KEY, JSON.stringify({ version: 1, commands: history })); }
+  // Compare both the render's command identity and the exact bytes read from storage.
+  // A late file read must not replace a newer session, even after an identical replay.
+  function checkCurrent() {
+    const current = snapshot.current;
+    if (!current || current.commands !== commands || readSaved() !== current.saved) {
+      throw Error('The saved journal changed. Reload and check it before continuing.');
+    }
+  }
+  function persist(next: Practice, history: Command[], discard = false) {
+    if (!ready && !(discard && !history.length && lock === 'unreadable')) throw Error('This journal is read-only.');
+    const saved = historyJSON(history);
+    checkSize(saved);
+    checkCurrent();
+    try { sessionStorage.setItem(KEY, saved); }
     catch { throw Error('Browser storage is unavailable. Your balances are unchanged. Allow session storage or free space, then retry.'); }
-    setUnreadable(null);
-    setShowSample(false);
-    latest.current = { state: next, commands: history }; setState(next); setCommands(history);
+    snapshot.current = { saved, commands: history };
+    setLock(null); setShowSample(false);
+    setState(next); setCommands(history);
   }
   function act(command: Command) {
     try {
       if (!ready) return;
-      if (latest.current.commands.length >= 1_000) throw Error('Export this journal and start a new practice session.');
-      const next = applyPractice(latest.current.state, command); persist(next, [...latest.current.commands, command]);
+      if (commands.length >= 1_000) throw Error('Export this journal and start a new practice session.');
+      const next = applyPractice(state, command); persist(next, [...commands, command]);
       setError(''); setMessage(next.events.at(-1)?.message || 'Practice order processed.');
     } catch (e) { setError((e as Error).message); }
   }
@@ -82,20 +118,15 @@ export default function Home() {
     });
   }
   function runSample() {
-    if (!ready || !showSample || latest.current.commands.length) return;
+    if (!ready || !showSample || commands.length) return;
     try {
-      if (sessionStorage.getItem(KEY) !== null) {
-        setShowSample(false);
-        setError('A practice journal already exists. Reload to restore it.');
-        return;
-      }
       const limit = { price: 60_000, quantity: 100, leverage: 2 };
       const orders: Command[] = [
         { action: 'place', trader: 'Alice', side: 'long', ...limit },
         { action: 'place', trader: 'Bob', side: 'short', ...limit },
       ];
       // Save once so a failed match or storage write cannot leave a partial sample.
-      const matched = orders.reduce(applyPractice, latest.current.state);
+      const matched = orders.reduce(applyPractice, state);
       persist(matched, orders);
       setError('');
       setMessage(matched.events.at(-1)!.message);
@@ -104,52 +135,70 @@ export default function Home() {
     } catch (e) { setError((e as Error).message); }
   }
   function journalBackup() {
-    return compactJournal({ version: 1, mode: 'practice', commands, result: state });
+    const full = jsonBlob(JSON.stringify({ version: 1, mode: 'practice', commands, result: state }));
+    // Persistence bounds the complete commands-only form, including extra fields.
+    return full.size <= MAX_COMPACT_BYTES
+      ? { blob: full, commandsOnly: false }
+      : { blob: jsonBlob(historyJSON(commands)), commandsOnly: true };
   }
   function exportJournal() {
-    if (!ready) return;
+    if (!ready && lock !== 'oversized') return;
     try {
-      const url = URL.createObjectURL(journalBackup());
+      const recovery = lock === 'oversized';
+      const original = snapshot.current?.saved;
+      const { blob, commandsOnly } = recovery && original
+        ? { blob: jsonBlob(original), commandsOnly: false }
+        : journalBackup();
+      const url = URL.createObjectURL(blob);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      const a = document.createElement('a'); a.href = url; a.download = 'lazer-practice-journal.json'; a.click();
+      const a = document.createElement('a'); a.href = url;
+      a.download = recovery ? 'lazer-journal-recovery.json' : 'lazer-practice-journal.json';
+      a.click();
       setError('');
-      setMessage('Download requested. Check your downloads before restarting. Your journal is unchanged.');
+      if (recovery) {
+        setMessage('Recovery download requested. Keep the original file. It exceeds the replay limit.');
+        return;
+      }
+      const note = commandsOnly ? ' Results exceeded the size limit. The backup contains all commands and replay recalculates results.' : '';
+      setMessage('Download requested.' + note + ' Check your downloads before restarting. Your journal is unchanged.');
     } catch (e) { setError((e as Error).message); }
   }
   async function importJournal(file?: File) {
+    if (!ready || !file) return;
+    const id = ++importId.current;
     try {
-      if (!file) return;
       if (file.size > MAX_FILE_BYTES) throw Error('Journal file exceeds 1,000,000 bytes.');
-      const value: unknown = JSON.parse(await file.text());
-      compactJournal(value);
+      const text = await file.text();
+      if (id !== importId.current) return;
+      checkCurrent();
+      const value: unknown = JSON.parse(text);
+      checkSize(JSON.stringify(value));
       const restored = replay(value);
+      if (commands.length && historyJSON(commands) !== historyJSON(restored.commands) &&
+          !window.confirm('Replace the current practice journal with the imported commands? Export first to keep your current session.')) return;
       persist(restored.state, restored.commands);
       setMessage(`Replayed ${restored.commands.length} commands. All balances were recalculated.`); setError('');
-    } catch (e) { setError((e as Error).message); }
-    if (input.current) input.current.value = '';
+    } catch (e) { if (id === importId.current) setError((e as Error).message); }
   }
   async function restart(file?: File) {
-    if (!ready) return;
     try {
-      if (unreadable !== null) {
+      if (lock === 'unreadable') {
+        if (file) return;
+        checkCurrent();
         if (!window.confirm('Discard the unreadable saved journal and restart? This cannot be undone.')) return;
       } else {
-        if (!file || !commands.length) return;
-        const expected = journalBackup();
+        if (!ready || !file || !commands.length) return;
+        const { blob: expected } = journalBackup();
         const mismatch = 'Backup does not match this journal. Export the current journal and select that file.';
         if (file.size !== expected.size) throw Error(mismatch);
         const bytes = new Uint8Array(await file.arrayBuffer());
         const original = new Uint8Array(await expected.arrayBuffer());
-        if (!bytes.every((byte, i) => byte === original[i])) throw Error(mismatch);
-        if (latest.current.commands !== commands) throw Error(mismatch);
+        if (bytes.length !== original.length || !bytes.every((byte, i) => byte === original[i])) throw Error(mismatch);
+        if (snapshot.current?.commands !== commands) throw Error(mismatch);
+        checkCurrent();
         if (!window.confirm('Backup verified. Clear all ' + commands.length + ' practice commands and restart?')) return;
       }
-      // The journal may have changed while the file was being read.
-      const saved = unreadable ?? JSON.stringify({ version: 1, commands });
-      if (latest.current.commands !== commands || sessionStorage.getItem(KEY) !== saved) {
-        throw Error('The saved journal changed. Reload and check it before restarting.');
-      }
-      persist(freshPractice(), []);
+      persist(freshPractice(), [], lock === 'unreadable');
       setMessage('A fresh practice session is ready.'); setError('');
     } catch (e) { setError((e as Error).message); }
   }
@@ -194,30 +243,35 @@ export default function Home() {
         </section>
       </section>
       <section id="practice-ledger" className="lz-panel lz-ledger"><div className="lz-tabs" role="group" aria-label="Account views">{(['Positions', 'Orders', 'Journal'] as const).map(t => <button id={t === 'Journal' ? 'journal-tab' : undefined} aria-pressed={t === tab} className={t === tab ? 'selected' : ''} key={t} onClick={() => setTab(t)}>{t}{t === 'Positions' && open.length > 0 ? ` (${open.length})` : ''}</button>)}</div>
-        {tab === 'Positions' ? open.length ? <div className="lz-table-wrap"><table><thead><tr><th>Position</th><th>Side</th><th>Contracts</th><th>Entry USD</th><th>Margin sats</th><th>Liquidation USD*</th><th>P&amp;L sats</th><th>Action</th></tr></thead><tbody>{open.map(p => { const isLong = p.long === trader, pnl = pnlAt(p, state.price) * (isLong ? 1 : -1), liq = liquidationPrice(p, isLong ? 'long' : 'short'); return <tr key={p.id}><td>#{p.id} BTC/USD</td><td className={isLong ? 'long' : 'short'}>{isLong ? 'Long' : 'Short'}</td><td>{p.quantity}</td><td>{number(p.entry)}</td><td>{number(isLong ? p.longMargin : p.shortMargin)}</td><td>{liq ? number(Math.round(liq)) : 'None'}</td><td className={pnl >= 0 ? 'long' : 'short'}>{signed(pnl)}</td><td><button onClick={() => act({ action: 'close', trader, positionId: p.id })}>Settle both sides</button></td></tr>; })}</tbody></table><p className="lz-caption">*Estimate before rounding. Either side reaching maintenance closes the pair. Scenario losses are capped at posted margin; this is not a live liquidation or exit order.</p></div> : <div className="lz-empty"><FileText size={28} /><h3>No open positions</h3><p>Place an order, then switch to Bob to take the other side.</p></div>
-          : tab === 'Orders' ? state.orders.length ? <div className="lz-table-wrap"><table><thead><tr><th>Order</th><th>Trader</th><th>Side</th><th>Limit USD</th><th>Remaining</th><th>Action</th></tr></thead><tbody>{state.orders.map(o => <tr key={o.id}><td>#{o.id}</td><td>{o.trader}</td><td className={o.side}>{o.side}</td><td>{number(o.price)}</td><td>{o.remaining}</td><td><button disabled={o.trader !== trader} onClick={() => act({ action: 'cancel', trader, orderId: o.id })}>Cancel</button></td></tr>)}</tbody></table></div> : <div className="lz-empty"><p>No open orders. Submitted orders will appear here.</p></div>
+        {tab === 'Positions' ? open.length ? <div className="lz-table-wrap"><table><thead><tr><th>Position</th><th>Side</th><th>Contracts</th><th>Entry USD</th><th>Margin sats</th><th>Liquidation USD*</th><th>P&amp;L sats</th><th>Action</th></tr></thead><tbody>{open.map(p => { const isLong = p.long === trader, pnl = pnlAt(p, state.price) * (isLong ? 1 : -1), liq = liquidationPrice(p, isLong ? 'long' : 'short'); return <tr key={p.id}><td>#{p.id} BTC/USD</td><td className={isLong ? 'long' : 'short'}>{isLong ? 'Long' : 'Short'}</td><td>{p.quantity}</td><td>{number(p.entry)}</td><td>{number(isLong ? p.longMargin : p.shortMargin)}</td><td>{liq ? number(Math.round(liq)) : 'None'}</td><td className={pnl >= 0 ? 'long' : 'short'}>{signed(pnl)}</td><td><button disabled={!ready} onClick={() => act({ action: 'close', trader, positionId: p.id })}>Settle both sides</button></td></tr>; })}</tbody></table><p className="lz-caption">*Estimate before rounding. Either side reaching maintenance closes the pair. Scenario losses are capped at posted margin; this is not a live liquidation or exit order.</p></div> : <div className="lz-empty"><FileText size={28} /><h3>No open positions</h3><p>Place an order, then switch to Bob to take the other side.</p></div>
+          : tab === 'Orders' ? state.orders.length ? <div className="lz-table-wrap"><table><thead><tr><th>Order</th><th>Trader</th><th>Side</th><th>Limit USD</th><th>Remaining</th><th>Action</th></tr></thead><tbody>{state.orders.map(o => <tr key={o.id}><td>#{o.id}</td><td>{o.trader}</td><td className={o.side}>{o.side}</td><td>{number(o.price)}</td><td>{o.remaining}</td><td><button disabled={!ready || o.trader !== trader} onClick={() => act({ action: 'cancel', trader, orderId: o.id })}>Cancel</button></td></tr>)}</tbody></table></div> : <div className="lz-empty"><p>No open orders. Submitted orders will appear here.</p></div>
           : <div className="lz-journal">
             <div className="lz-journal-tools">
-              <button disabled={!ready || unreadable !== null} onClick={exportJournal}><Download size={15} />Export journal</button>
-              <button onClick={() => input.current?.click()}>Import &amp; replay</button>
-              <input ref={input} aria-label="Import journal" hidden type="file" accept="application/json,.json" onChange={e => void importJournal(e.target.files?.[0])} />
-              {unreadable !== null
+              <button disabled={!ready && lock !== 'oversized'} onClick={exportJournal}><Download size={15} />{lock === 'oversized' ? 'Download original for recovery' : 'Export journal'}</button>
+              <button disabled={!ready} onClick={() => input.current?.click()}>Import &amp; replay</button>
+              <input ref={input} aria-label="Import journal" hidden type="file" accept="application/json,.json" disabled={!ready} onChange={e => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                void importJournal(file);
+              }} />
+              {lock === 'unreadable'
                 ? <button onClick={() => void restart()}>Discard unreadable journal</button>
                 : <button disabled={!ready || !commands.length} onClick={() => backupInput.current?.click()}>Verify backup &amp; restart</button>}
-              <input ref={backupInput} aria-label="Verify journal backup" hidden type="file" accept="application/json,.json" onChange={e => {
+              <input ref={backupInput} aria-label="Verify journal backup" hidden type="file" accept="application/json,.json" disabled={!ready} onChange={e => {
                 const file = e.target.files?.[0];
                 e.target.value = '';
                 void restart(file);
               }} />
             </div>
-            {commands.length > 0 && <p className="lz-caption">To restart, export the journal, select the downloaded file for verification, then confirm.</p>}
+            {lock === 'oversized' && <p className="lz-caption">Read-only. The original exceeds the replay limit. Keep the recovery file before closing this tab.</p>}
+            {ready && commands.length > 0 && <p className="lz-caption">To restart, export the journal, select the downloaded file for verification, then confirm.</p>}
             {state.events.length ? <ol>{state.events.slice().reverse().map((e, i) => <li key={e.seq} tabIndex={i === 0 ? -1 : undefined}><span>#{e.seq}</span>{e.message}</li>)}</ol> : <p className="lz-caption">Your orders, matches, and settlements will appear here. Exported journals can be replayed to recalculate the same balances.</p>}</div>}
       </section>
     </> : panel === 'Funding' ? <section className="lz-panel lz-info"><h2>Bitcoin trading. Lightning funding.</h2><p>Lightning is the funding and withdrawal network for Lazer. Trading happens in Lazer’s own order book.</p><div className="lz-rails">{[
       { name: 'Lightning', asset: 'BTC · sats', text: 'Lightning invoices for deposits and withdrawals. A local Bitcoin Core/LND round trip is verified: 100,000 sats in and 15,000 sats returned. App funding still needs a reconciled collateral bridge.', href: 'https://github.com/lightningnetwork/lnd', package: 'LND + invoices' },
     ].map(r => <article key={r.name}><Wallet size={24} /><h3>{r.name}</h3><strong>{r.asset}</strong><p>{r.text}</p><span className="lz-status">Transfers not connected</span><a href={r.href} target="_blank" rel="noreferrer">{r.package}<ExternalLink size={13} /></a></article>)}</div><p>Lightning invoice inspection tools are in the public repository. They validate encodings and network boundaries; they do not establish ownership or credit funds. Practice balances cannot be withdrawn.</p><a href="/legacy">Open the existing Testnet 4 wallet and order book →</a></section>
       : <section className="lz-panel lz-info"><h2>Trade the price of Bitcoin. Settle in sats.</h2><p>A long position gains sats when BTC/USD rises; a short gains sats when it falls. You post Bitcoin collateral instead of buying Bitcoin with a simulated dollar balance.</p><ol className="lz-guide"><li>As Alice, place a long limit order: $60,000, 100 contracts, 2× leverage.</li><li>Switch to Bob and place a short with the same price and size. The orders match and each side reserves 83,334 practice sats.</li><li>Press Price +5%. At $63,000, Alice’s unrealized gain is 7,936 sats and Bob’s loss is 7,936 sats.</li><li>Press Settle both sides. The gain and loss become realized; each trader’s unused margin becomes available.</li><li>Open the Journal to export or replay the complete sequence. Try larger price changes to exercise liquidations.</li></ol><h3>What this test environment proves</h3><p>Price and time priority, partial fills, collateral reservation, inverse P&amp;L, cancellation, and conservation of practice sats. Sessions are local to a browser tab and survive reloads. Alice and Bob are test roles you control. For two separate signed-in people, use <a href="/market">shared test rooms</a>; their order book and balances are saved on the server.</p><h3>What still has to be built</h3><p>Verified Lightning collateral, reliable price feeds, perpetual funding, live close orders, continuous liquidation workers, liquidity providers, and verified funding/withdrawal services. The current bilateral scenario settlement is a test mechanism, not a production perpetual contract.</p><a href="https://github.com/agammann/lazer/blob/main/docs/DERIVATIVES.md" target="_blank" rel="noreferrer">Read the build specification <ExternalLink size={14} /></a></section>}
-    <div className="lz-message" role="status" aria-live="polite">{message || 'Ready to test. Start with an Alice long and a matching Bob short.'}</div>
+    <div className="lz-message" role="status" aria-live="polite">{message || (lock ? 'Journal changes are paused.' : 'Ready to test. Start with an Alice long and a matching Bob short.')}</div>
     <footer className="lz-footer"><strong>Account ({trader})</strong><div><span>Available</span><b>{number(balance.available)} sats</b></div><div><span>Reserved</span><b>{number(balance.orderMargin + balance.positionMargin)} sats</b></div><div><span>Realized P&amp;L</span><b className={balance.realized >= 0 ? 'long' : 'short'}>{signed(balance.realized)} sats</b></div><button onClick={() => setPanel('Funding')}>Lightning<small>Transfers not connected</small></button><a href="/legacy">Legacy Testnet wallet<ExternalLink size={13} /></a></footer>
   </main>;
 }

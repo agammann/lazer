@@ -25,13 +25,17 @@ The current milestone includes a local practice terminal, authenticated server-s
 - Manual settlement closes both sides together at the scenario price. Independent market exits and reduce-only close orders are not implemented.
 - No perpetual funding, trading fees, price feed, stop orders, market maker, external liquidity, or real collateral in this milestone.
 
-The UI calls `lib/derivatives.ts` locally. It does not invoke the legacy money-moving API. A browser-tab `sessionStorage` journal contains commands. On reload or import, Lazer validates and replays those commands from an empty practice state, rather than trusting imported result balances. Import replaces the current practice session. Export the current journal first if it needs to be kept.
+The UI calls `lib/derivatives.ts` locally. It does not invoke the legacy money-moving API. A browser-tab `sessionStorage` journal contains commands. On reload or import, Lazer validates and replays those commands from an empty practice state, rather than trusting imported result balances. Export the current journal before importing if you need to keep it. Import asks before replacing a different nonempty journal. A new import supersedes a pending read. Changes made while the file loads cancel that import.
 
 Limits are 100 resting orders, 500 historical positions, 2,000 events, and 1,000 commands per session. Journal files may be up to 1,000,000 bytes to allow for indentation in older exports. The complete JSON, including any saved result, must fit in 500,000 UTF-8 bytes when compacted.
 
 **Export journal** requests a download and keeps your session intact. To start over, choose **Verify backup & restart**, select the downloaded JSON file and confirm. Lazer compares the file byte for byte with the current compact export. If you changed the journal, edited the file or imported an older indented journal, export again first. Canceling either step, a failed verification or a storage error leaves the journal in place.
 
-If a saved journal cannot be restored, **Discard unreadable journal** requires separate confirmation. The journal is a reproducible local test artifact, not a signed regulatory or tamper-proof audit record.
+When the full export would exceed 500,000 bytes, the download contains the version and all commands, including their extra fields. Replay recalculates the results. Restart accepts only the exact format exported for that session. A change that would push the commands alone over the limit is refused before saving.
+
+If storage is unavailable, allow session storage and reload. If the saved journal cannot be restored, changes are blocked until you explicitly confirm **Discard unreadable journal**. If an older session already exceeds the compact command limit, it stays read-only. Choose **Download original for recovery** and keep that file before closing the tab. The original is too large for direct import.
+
+The journal is a reproducible local test artifact, not a signed regulatory or tamper-proof audit record.
 
 ## Funding packages
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.8
+
+- Protect saved practice journals when storage cannot be read or a journal cannot be restored. Discarding an unreadable journal requires confirmation.
+- Reject late imports after the session changes. Confirm before replacing a different nonempty journal.
+- Export all commands without calculated results when the full backup exceeds 500,000 bytes. Verify the exact downloaded file before restart. Older sessions over the command byte limit remain available for read-only recovery.
+
 ## 1.0.7
 
 - Separate journal export from restart. A blocked or canceled download leaves the practice session intact.

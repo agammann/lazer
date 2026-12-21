@@ -228,17 +228,170 @@ async function checkLargeJournal() {
   // An imported command can carry extra data that leaves no room for the replay result.
   const padded = {version:1, commands:[{action:'mark', price:60000, note:''}]};
   padded.commands[0].note = 'x'.repeat(500_000 - Buffer.byteLength(JSON.stringify(padded)));
-  await upload(JSON.stringify(padded).padEnd(1_000_000));
+  const exact = JSON.stringify(padded);
+  const replace = async accept => {
+    const dialog = page.waitForEvent('dialog');
+    const pending = upload(exact.padEnd(1_000_000));
+    const prompt = await dialog;
+    assert.match(prompt.message(), /Replace the current practice journal/);
+    if (accept) await prompt.accept(); else await prompt.dismiss();
+    await pending;
+  };
+  await replace(false);
+  assert.deepEqual(await journal(page), history);
+  await replace(true);
   await page.getByRole('status').filter({hasText:'Replayed 1 commands'}).waitFor();
-  await page.getByRole('button',{name:'Export journal'}).click();
-  await page.getByRole('alert').filter({hasText:/500,000/}).waitFor();
-  await page.getByRole('button',{name:'Dismiss'}).click();
-  await chooseBackup(page, join(output, 'large.json'));
+  assert.deepEqual(await download(page, 'Export journal', 'exact.json'), padded);
+  await page.getByRole('status').filter({hasText:'contains all commands'}).waitFor();
+  assert.equal(await readFile(join(output,'exact.json'),'utf8'), exact);
+  await page.getByRole('button',{name:/Price \+5%/}).click();
   await page.getByRole('alert').filter({hasText:/500,000/}).waitFor();
   assert.deepEqual(await journal(page), padded);
+  await page.reload({waitUntil:'networkidle'});
+  await openJournal(page);
+  await chooseBackup(page, join(output, 'large.json'));
+  await page.getByRole('alert').filter({hasText:/does not match/}).waitFor();
+  await page.getByRole('button',{name:'Dismiss'}).click();
+  await chooseBackup(page, {
+    name:'modified.json', mimeType:'application/json', buffer:Buffer.from(exact.replace('60000','61000'))
+  });
+  await page.getByRole('alert').filter({hasText:/does not match/}).waitFor();
+  await verifyRestart(page, 'exact.json', 'cancel');
+  assert.deepEqual(await journal(page), padded);
+  await verifyRestart(page, 'exact.json');
+  await input.setInputFiles(join(output, 'exact.json'));
+  await page.getByRole('status').filter({hasText:'Replayed 1 commands'}).waitFor();
+  assert.deepEqual(await download(page, 'Export journal', 'again.json'), padded);
+  assert.equal(await readFile(join(output,'again.json'),'utf8'), exact);
+  check('Exact limits allow replayable commands-only backups, refuse growth and require a matching file plus confirmation');
+
+  const oversized = exact.replace('xxxx', 'éxxx');
+  await page.evaluate(([k,v]) => sessionStorage.setItem(k,v), [key,oversized]);
+  await page.reload({waitUntil:'networkidle'});
+  await page.locator('#journal-tab').click();
+  await page.getByRole('alert').filter({hasText:'read-only'}).waitFor();
+  assert.ok(await page.getByRole('button',{name:/Price \+5%/}).isDisabled());
+  assert.ok(await page.getByRole('button',{name:'Import & replay'}).isDisabled());
+  assert.ok(await page.getByRole('button',{name:'Verify backup & restart'}).isDisabled());
+  await download(page, 'Download original for recovery', 'recovery.json');
+  assert.equal(await readFile(join(output,'recovery.json'),'utf8'), oversized);
+  assert.equal(await page.evaluate(k => sessionStorage.getItem(k),key), oversized);
   await page.context().close();
-  check('Exact size limits are inclusive and restart retains the session if the export would exceed them');
+  check('Over-limit legacy storage remains read-only and recoverable byte for byte');
 }
+
+async function checkJournalWrites() {
+  const page = await pageFor();
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(origin,{waitUntil:'networkidle'});
+  const mark = page.getByRole('button',{name:/Price \+5%/});
+  const raw = () => page.evaluate(k => sessionStorage.getItem(k),key);
+  const save = value => page.evaluate(([k,v]) => sessionStorage.setItem(k,v),[key,value]);
+  const changed = page.getByRole('alert').filter({hasText:'journal changed'});
+  const stored = JSON.stringify({version:1,commands:[{action:'mark',price:61000}]});
+  await save(stored);
+  await page.getByRole('button',{name:'Run sample & open Journal'}).click();
+  await changed.waitFor();
+  assert.equal(await raw(),stored);
+  await page.getByRole('button',{name:'Dismiss'}).click();
+  await mark.click();
+  await changed.waitFor();
+  assert.equal(await raw(),stored);
+  check('Sample and price changes cannot overwrite a journal saved after startup');
+
+  const blockRead = await page.addInitScript(k => {
+    const read = Storage.prototype.getItem;
+    Storage.prototype.getItem = function(name) {
+      if (name === k) throw new DOMException('Blocked','SecurityError');
+      return read.call(this,name);
+    };
+    window.restoreRead = () => { Storage.prototype.getItem = read; };
+  },key);
+  await page.reload({waitUntil:'networkidle'});
+  await page.getByRole('alert').filter({hasText:'storage is unavailable'}).waitFor();
+  await page.evaluate(() => window.restoreRead());
+  await openJournal(page);
+  assert.ok(await mark.isDisabled());
+  assert.equal(await page.locator('.lz-sample').count(),0);
+  assert.equal(await page.getByRole('button',{name:'Discard unreadable journal'}).count(),0);
+  assert.ok(await page.getByRole('button',{name:'Import & replay'}).isDisabled());
+  assert.equal(await raw(),stored);
+  await blockRead.dispose();
+  await page.addInitScript(() => {
+    const read = File.prototype.text;
+    File.prototype.text = async function() {
+      const text = await read.call(this);
+      if (this.name === 'slow.json') await new Promise(resolve => { window.resumeImport = resolve; });
+      return text;
+    };
+  });
+  await page.reload({waitUntil:'networkidle'});
+  await page.getByRole('status').filter({hasText:'Restored 1 practice commands'}).waitFor();
+  check('Failed initial read never grants permission to discard or overwrite unseen data');
+
+  await openJournal(page);
+  const upload = (name,body) => page.getByLabel('Import journal',{exact:true}).setInputFiles({
+    name, mimeType:'application/json', buffer:Buffer.from(body)
+  });
+  const startSlow = async () => {
+    await upload('slow.json','{"version":1,"commands":[]}');
+    await page.waitForFunction(() => !!window.resumeImport);
+  };
+  const finish = () => page.evaluate(() => { window.resumeImport(); delete window.resumeImport; });
+  await startSlow();
+  await mark.click();
+  const newer = await raw();
+  assert.equal(JSON.parse(newer).commands.length,2);
+  await finish();
+  await changed.waitFor();
+  assert.equal(await raw(),newer);
+  await page.getByRole('button',{name:'Dismiss'}).click();
+  await startSlow();
+  await save(stored);
+  await finish();
+  await changed.waitFor();
+  assert.equal(await raw(),stored);
+  await page.reload({waitUntil:'networkidle'});
+  await openJournal(page);
+  assert.equal(await raw(),stored);
+  check('A late import cannot replace newer commands or an externally changed session');
+
+  await startSlow();
+  await upload('newer.json',stored);
+  await page.getByRole('status').filter({hasText:'Replayed 1 commands'}).waitFor();
+  await finish();
+  assert.equal(await raw(),stored);
+  assert.equal(await page.getByRole('alert').count(),0);
+  await download(page,'Export journal','prior.json');
+  await startSlow();
+  await verifyRestart(page,'prior.json');
+  await finish();
+  await changed.waitFor();
+  assert.deepEqual(await journal(page),{version:1,commands:[]});
+  check('A newer replay or verified restart wins over an earlier pending import');
+
+  await save('{bad journal');
+  await page.reload({waitUntil:'networkidle'});
+  await openJournal(page);
+  assert.ok(await mark.isDisabled());
+  assert.ok(await page.getByRole('button',{name:'Place practice long'}).isDisabled());
+  assert.ok(await page.getByRole('button',{name:'Import & replay'}).isDisabled());
+  await page.evaluate(([k,v]) => {
+    const confirm = window.confirm;
+    window.confirm = message => {
+      const accepted = confirm(message);
+      sessionStorage.setItem(k,v);
+      return accepted;
+    };
+  },[key,stored]);
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button',{name:'Discard unreadable journal'}).click();
+  await changed.waitFor();
+  assert.equal(await raw(),stored);
+  await page.context().close();
+  check('Unreadable journals block ordinary writes and discard refuses a changed session');
+}
+
 try {
   for(const file of ['0000_abnormal_dragon_lord.sql','0001_overconfident_doctor_doom.sql'])execFileSync(process.execPath,['--import','./scripts/sites-env.mjs','node_modules/wrangler/bin/wrangler.js','d1','execute','DB','--local','--config','dist/server/wrangler.json','--persist-to',stateDirectory,'--file','drizzle/'+file],{cwd:root,windowsHide:true,stdio:'pipe'});
   await start();
@@ -246,6 +399,7 @@ try {
   report.browser=browser.version();
   await checkLargeJournal();
   await checkRestartSafety();
+  await checkJournalWrites();
   const sample=await pageFor();
   await sample.goto(origin,{waitUntil:'networkidle'});
   const runSample=sample.getByRole('button',{name:'Run sample & open Journal'});
