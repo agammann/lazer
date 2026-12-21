@@ -77,7 +77,7 @@ export function applyPractice(current: Practice, command: Command): Practice {
     actor(command.trader);
     if (command.side !== 'long' && command.side !== 'short') throw Error('Choose long or short.');
     margin(command.quantity, command.price, command.leverage);
-    if (state.orders.filter(o => o.remaining).length >= 100 || state.positions.length >= 500) throw Error('Practice order or position capacity reached.');
+    if (state.positions.length >= 500) throw Error('Practice order or position capacity reached.');
     const order: Order = { id: ++state.seq, trader: command.trader, side: command.side, price: command.price, quantity: command.quantity, remaining: command.quantity, leverage: command.leverage };
     state.orders.push(order);
     // Reserve the entire resting limit order before considering executions.
@@ -113,5 +113,6 @@ export function applyPractice(current: Practice, command: Command): Practice {
     event(state, `Scenario price changed to $${command.price}.`); liquidate(state);
   } else throw Error('Unknown practice command.');
   state.orders = state.orders.filter(o => o.remaining > 0);
+  if (state.orders.length > 100) throw Error('Practice order capacity reached.');
   assertPractice(state); return state;
 }

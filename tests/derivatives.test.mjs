@@ -83,3 +83,15 @@ test('many deterministic price paths conserve equity and respect collateral boun
     assertPractice(s); assert.equal(s.balances.Alice + s.balances.Bob, 2_000_000);
   }
 });
+
+test('a full resting book accepts fills but rejects a 101st resting order', () => {
+  let s = freshPractice();
+  const bid = order('Alice', 'long', 60_000, 1);
+  for (let i = 0; i < 100; i++) s = applyPractice(s, bid);
+  assert.throws(() => applyPractice(s, bid), /capacity/);
+  const filled = applyPractice(s, order('Bob', 'short', 60_000, 1));
+  assert.equal(filled.orders.length, 99);
+  assert.equal(filled.positions.length, 1);
+  assert.equal(s.orders.length, 100);
+  assertPractice(filled);
+});
