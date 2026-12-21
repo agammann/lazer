@@ -25,7 +25,7 @@ To place the orders yourself, start at step 1.
 1. As Alice, place a **Long** at $60,000 with 100 contracts and 2× leverage.
 2. Switch to Bob and place a **Short** with the same values. Each trader reserves 83,334 practice sats.
 3. Press **Price +5%**. At $63,000, Alice gains 7,936 sats and Bob loses 7,936 sats.
-4. Press **Settle both sides** to realize the result and release unused margin.
+4. Open **Positions** and press **Settle both sides** to realize the result and release unused margin.
 5. Open **Journal** to export, replay, or restart the test. Try partial fills, canceled orders, and adverse price movements.
 
 The order book uses price then time priority and prevents same-trader matches. Margin and P&L calculations use integer arithmetic. The journal and active trader survive reloads within the same tab. Closing the tab can discard the session; export a journal to preserve it.

@@ -90,7 +90,7 @@ export default function Home() {
     } catch (e) { setError((e as Error).message); }
   }
   function exportJournal() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, mode: 'practice', commands, result: state }, null, 2)], { type: 'application/json' }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, mode: 'practice', commands, result: state })], { type: 'application/json' }));
     const a = document.createElement('a'); a.href = url; a.download = 'lazer-practice-journal.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   async function importJournal(file?: File) {

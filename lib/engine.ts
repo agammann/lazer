@@ -26,7 +26,12 @@ export function place(s: State, id: string, side: Side, price: number, sats: num
  const makers = s.orders.filter(x => x.account !== id && !x.cancelled && x.remaining && x.side !== side && (side === 'buy' ? x.price <= price : x.price >= price)).sort((x, y) => (side === 'buy' ? x.price - y.price : y.price - x.price) || x.seq - y.seq);
  for (const maker of makers) { if (!o.remaining) break; const quantity = Math.min(o.remaining, maker.remaining), usd = quote(maker.price, quantity); const buyer = account(s, side === 'buy' ? id : maker.account), seller = account(s, side === 'sell' ? id : maker.account); buyer.usd -= usd; buyer.sats += quantity; seller.usd += usd; seller.sats -= quantity; o.remaining -= quantity; maker.remaining -= quantity; s.trades.push({ id: crypto.randomUUID(), seq: ++s.sequence, buyer: buyer.id, seller: seller.id, price: maker.price, sats: quantity, usd, createdAt: now }); event(s, `${btc(quantity)} tBTC traded at ${maker.price} dUSD. Balances settled.`, [buyer.id, seller.id], now); }
  event(s, `${a.person} placed a ${side} order for ${btc(sats)} tBTC.`, [id], now);
- s.orders = s.orders.filter(x => x.remaining && !x.cancelled || s.orders.indexOf(x) >= s.orders.length - 1000); s.trades = s.trades.slice(-2000);
+ const recentStart = s.orders.length - 1000;
+ s.orders = s.orders.filter((order, index) => {
+   const isOpen = order.remaining > 0 && !order.cancelled;
+   return isOpen || index >= recentStart;
+ });
+ s.trades = s.trades.slice(-2000);
 }
 export function cancel(s: State, id: string, orderId: string, now: string) { const o = s.orders.find(x => x.id === orderId && x.account === id); if (!o || o.cancelled || !o.remaining) throw Error('No open order found for this account.'); o.cancelled = true; event(s, 'Unfilled order cancelled. Reserved balance released.', [id], now); }
 export type Proof = { txid: string; outputs: { script: string; value: number }[]; confirmations: number; inBestChain: boolean; blockHeight?: number; coinbase?: boolean };
