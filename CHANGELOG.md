@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.9
+
+- Match incoming practice orders even when 100 orders are resting. Reject an order if it would leave more than 100 on the book after matching.
+
 ## 1.0.8
 
 - Protect saved practice journals when storage cannot be read or a journal cannot be restored. Discarding an unreadable journal requires confirmation.
