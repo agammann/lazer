@@ -36,6 +36,7 @@ export default function Home() {
   const snapshot = useRef<{ commands: Command[]; saved: string | null } | null>(null);
   const importId = useRef(0);
   const [showSample, setShowSample] = useState(false);
+  const [sampleCommands, setSampleCommands] = useState<Command[] | null>(null);
   const [trader, setTrader] = useState<Trader>('Alice'), [side, setSide] = useState<Direction>('long');
   const [price, setPrice] = useState('60000'), [quantity, setQuantity] = useState('100'), [leverage, setLeverage] = useState(2);
   const [tab, setTab] = useState<Tab>('Positions'), [panel, setPanel] = useState<Panel>('Trade'), [error, setError] = useState(''), [message, setMessage] = useState('');
@@ -98,7 +99,7 @@ export default function Home() {
     try { sessionStorage.setItem(KEY, saved); }
     catch { throw Error('Browser storage is unavailable. Your balances are unchanged. Allow session storage or free space, then retry.'); }
     snapshot.current = { saved, commands: history };
-    setLock(null); setShowSample(false);
+    setLock(null); setShowSample(false); setSampleCommands(null);
     setState(next); setCommands(history);
   }
   function act(command: Command) {
@@ -129,10 +130,23 @@ export default function Home() {
       // Save once so a failed match or storage write cannot leave a partial sample.
       const matched = orders.reduce(applyPractice, state);
       persist(matched, orders);
+      setSampleCommands(orders);
       setError('');
       setMessage(kind === 'partial' ? 'Sample complete: 40 matched, 60 remain open, then fictional price rises 5%. Explore Orders and Positions.' : matched.events.at(-1)!.message);
       setTab('Journal');
       requestAnimationFrame(() => document.querySelector<HTMLLIElement>('.lz-journal li')?.focus());
+    } catch (e) { setError((e as Error).message); }
+  }
+  function resetGuidedSample() {
+    if (!ready || sampleCommands === null || sampleCommands !== commands) return;
+    try {
+      checkCurrent();
+      if (!window.confirm('Reset only the fictional guided sample in this tab? Your own journals, shared rooms and wallets are not affected.')) return;
+      persist(freshPractice(), []);
+      setShowSample(true);
+      setTab('Positions');
+      setMessage('Fictional guided sample reset. Choose either example again.');
+      setError('');
     } catch (e) { setError((e as Error).message); }
   }
   function journalBackup() {
@@ -224,6 +238,10 @@ export default function Home() {
         <div><button type="button" onClick={() => runSample()}>Run sample &amp; open Journal</button>
         <button type="button" onClick={() => runSample('partial')}>Try partial fill and +5% price step</button>
         <p>Partial example: Bob takes 40 of Alice’s 100 contracts; 60 remain in the book. A fictitious price step shows the result without real funds.</p></div>
+      </section>}
+      {ready && sampleCommands === commands && <section className="lz-panel lz-sample" aria-labelledby="reset-sample-heading">
+        <div><h2 id="reset-sample-heading">Fictional guided sample</h2><p>Restart this untouched sample without downloading anything. Custom or restored journals still require a verified backup.</p></div>
+        <button type="button" onClick={resetGuidedSample}>Reset guided sample</button>
       </section>}
       <section className="lz-grid">
         <section className="lz-panel lz-scenario"><div className="lz-title"><h2>BTC/USD <span>· Scenario</span></h2><span>{state.prices.length - 1} price steps</span></div><p className="lz-caption">Your scenario history. Not live market data.</p><PracticeChart prices={state.prices} />

@@ -82,6 +82,30 @@ async function confirmRestart(page, action, message, outcome = 'success') {
 async function verifyRestart(page, filename, outcome) {
   await confirmRestart(page, () => chooseBackup(page, join(output, filename)), /Backup verified.*restart/, outcome);
 }
+async function checkGuidedSampleReset() {
+  const page = await pageFor();
+  await page.goto(origin, {waitUntil:'networkidle'});
+  await page.getByRole('button', {name:'Try partial fill and +5% price step'}).click();
+  const before = await journal(page);
+  assert.equal(before.commands.length, 3);
+  const reset = page.getByRole('button', {name:'Reset guided sample',exact:true});
+  await reset.waitFor();
+  page.once('dialog', d => {assert.match(d.message(), /only the fictional guided sample/); return d.dismiss();});
+  await reset.click(); assert.deepEqual(await journal(page), before);
+  page.once('dialog', d => d.accept());
+  await reset.click();
+  await page.getByRole('status').filter({hasText:'Fictional guided sample reset'}).waitFor();
+  assert.deepEqual(await journal(page), {version:1, commands:[]});
+  await page.getByRole('button', {name:'Run sample & open Journal'}).click();
+  await reset.waitFor();
+  await page.getByRole('button', {name:/Price \+5%/}).click();
+  await reset.waitFor({state:'detached'});
+  assert.equal((await journal(page)).commands.length, 3);
+  await openJournal(page);
+  assert.equal(await page.getByRole('button',{name:'Verify backup & restart'}).isEnabled(),true);
+  await page.context().close();
+  check('Confirmed guided-sample reset is local and unavailable after custom editing');
+}
 async function checkRestartSafety() {
   const page = await pageFor();
   await page.setViewportSize({width:390, height:844});
@@ -398,6 +422,7 @@ try {
   browser=await chromium.launch({headless:true,args:['--enable-features=WebMCP'],...(process.env.LAZER_BROWSER_CHANNEL?{channel:process.env.LAZER_BROWSER_CHANNEL}:{})});
   report.browser=browser.version();
   await checkLargeJournal();
+  await checkGuidedSampleReset();
   await checkRestartSafety();
   await checkJournalWrites();
   const sample=await pageFor();
