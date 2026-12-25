@@ -117,19 +117,20 @@ export default function Home() {
       document.getElementById('practice-ledger')?.scrollIntoView({ block: 'start' });
     });
   }
-  function runSample() {
+  function runSample(kind: 'full' | 'partial' = 'full') {
     if (!ready || !showSample || commands.length) return;
     try {
       const limit = { price: 60_000, quantity: 100, leverage: 2 };
       const orders: Command[] = [
         { action: 'place', trader: 'Alice', side: 'long', ...limit },
-        { action: 'place', trader: 'Bob', side: 'short', ...limit },
+        { action: 'place', trader: 'Bob', side: 'short', ...limit, quantity: kind === 'partial' ? 40 : 100 },
+        ...(kind === 'partial' ? [{ action: 'mark' as const, price: 63_000 }] : []),
       ];
       // Save once so a failed match or storage write cannot leave a partial sample.
       const matched = orders.reduce(applyPractice, state);
       persist(matched, orders);
       setError('');
-      setMessage(matched.events.at(-1)!.message);
+      setMessage(kind === 'partial' ? 'Sample complete: 40 matched, 60 remain open, then fictional price rises 5%. Explore Orders and Positions.' : matched.events.at(-1)!.message);
       setTab('Journal');
       requestAnimationFrame(() => document.querySelector<HTMLLIElement>('.lz-journal li')?.focus());
     } catch (e) { setError((e as Error).message); }
@@ -220,7 +221,9 @@ export default function Home() {
           <p><strong className="long">Alice</strong> places a long for 100 contracts at $60,000.
             {' '}<strong className="short">Bob</strong> matches it with a short. Both use 2× leverage.</p>
         </div>
-        <button type="button" onClick={runSample}>Run sample &amp; open Journal</button>
+        <div><button type="button" onClick={() => runSample()}>Run sample &amp; open Journal</button>
+        <button type="button" onClick={() => runSample('partial')}>Try partial fill and +5% price step</button>
+        <p>Partial example: Bob takes 40 of Alice’s 100 contracts; 60 remain in the book. A fictitious price step shows the result without real funds.</p></div>
       </section>}
       <section className="lz-grid">
         <section className="lz-panel lz-scenario"><div className="lz-title"><h2>BTC/USD <span>· Scenario</span></h2><span>{state.prices.length - 1} price steps</span></div><p className="lz-caption">Your scenario history. Not live market data.</p><PracticeChart prices={state.prices} />
