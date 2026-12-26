@@ -493,8 +493,10 @@ try {
   await other.getByRole('group',{name:'Account views'}).getByRole('button',{name:'Orders',exact:true}).click();
   await other.getByRole('button',{name:'Cancel',exact:true}).focus();await other.keyboard.press('Enter');
   assert.equal((await journal(other)).commands.length,2);check('Keyboard order submission and cancellation release reserved margin');
-  for(const width of [1440,390,320]) {await page.setViewportSize({width,height:950});const geometry=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth}));assert.equal(geometry.scrollWidth,width);report.layouts.push(geometry);await page.screenshot({path:join(output,`solo-${width}.png`),fullPage:true});}
-  check('Solo layouts fit desktop and 390/320-pixel viewports');
+  for(const width of [1440,768,741,390,320]) {await page.setViewportSize({width,height:950});const geometry=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth}));assert.equal(geometry.scrollWidth,width);
+    assert.ok(await page.locator('.lz-market').evaluate(panel=>panel.scrollWidth<=panel.clientWidth), 'Market details must fit the panel at '+width+'px');
+    report.layouts.push(geometry);await page.screenshot({path:join(output,`solo-${width}.png`),fullPage:true});}
+  check('Solo layouts fit desktop, tablet and phone viewports');
   const corrupt=await pageFor();await corrupt.addInitScript(k=>sessionStorage.setItem(k,'{bad journal'),key);await corrupt.goto(origin,{waitUntil:'networkidle'});
   assert.match(await corrupt.getByRole('alert').innerText(),/could not be restored/);assert.match(await corrupt.locator('.lz-footer').innerText(),/1,000,000 sats/);
   assert.equal(await corrupt.locator('.lz-sample').count(),0);
