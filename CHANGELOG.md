@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.10
+
+- Walk through a fictional partial fill and price step with controls that fit tablet screens.
+
 ## 1.0.9
 
 - Match incoming practice orders even when 100 orders are resting. Reject an order if it would leave more than 100 on the book after matching.
